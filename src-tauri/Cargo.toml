@@ -1,0 +1,17 @@
+[package]
+name = "stock-view"
+description = "A simple, stocks-only charting app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+stock-view-engine = { path = "../crates/engine" }
+tauri = { version = "2", features = [] }

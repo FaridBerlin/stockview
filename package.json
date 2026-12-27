@@ -1,0 +1,24 @@
+{
+  "name": "stock-view",
+  "version": "0.2.0",
+  "description": "A simple, stocks-only charting app",
+  "scripts": {
+    "test": "vitest run && cargo test --workspace",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "dev:ui": "vite --port 5173 --strictPort",
+    "build:ui": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@fontsource-variable/public-sans": "^6.0.1",
+    "@tauri-apps/api": "~2.11",
+    "lightweight-charts": "^5.4.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "~2.11",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "type": "module"
+}

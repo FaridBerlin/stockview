@@ -1,0 +1,62 @@
+use serde::{Deserialize, Serialize};
+
+/// One candle. `time` is when the bar opened, in Unix seconds (UTC).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Bar {
+    pub time: i64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: f64,
+}
+
+/// A single sale reported by the market.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Trade {
+    pub time: i64,
+    pub price: f64,
+    pub size: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Timeframe {
+    #[serde(rename = "5m")]
+    FiveMinutes,
+    #[serde(rename = "15m")]
+    FifteenMinutes,
+    #[serde(rename = "1h")]
+    Hour,
+    #[serde(rename = "1D")]
+    Day,
+    #[serde(rename = "1W")]
+    Week,
+}
+
+impl Timeframe {
+    pub const ALL: [Self; 5] = [
+        Self::FiveMinutes,
+        Self::FifteenMinutes,
+        Self::Hour,
+        Self::Day,
+        Self::Week,
+    ];
+
+    pub fn is_intraday(self) -> bool {
+        !matches!(self, Self::Day | Self::Week)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stock {
+    pub symbol: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    pub symbol: String,
+    pub price: f64,
+    pub previous_close: f64,
+}

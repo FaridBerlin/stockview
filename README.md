@@ -1,1 +1,65 @@
-# stockview
+# Stock View
+
+A fast desktop charting app for stocks, and only stocks. It runs on Linux, needs no account, and keeps your data on your computer.
+
+> **Prices are sample data for now.** The companies and prices in the app are invented, and time runs ten times faster than in a real market. Real prices are the next step.
+
+## Features
+
+- Candlestick charts with volume on 5m, 15m, 1h, 1D and 1W, updated live
+- 20-bar and 50-bar moving averages, and VWAP on intraday charts
+- Trend lines, price levels and rectangles that you can move, resize and undo, saved per stock
+- A watchlist, and your positions with profit and loss
+- Light and dark themes that follow your system
+
+## Run it from source
+
+You need [Node.js](https://nodejs.org/) 22 or newer, [Rust](https://rustup.rs/) 1.88 or newer, and on Ubuntu or Debian these packages:
+
+```bash
+sudo apt install build-essential curl file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+```
+
+Then:
+
+```bash
+npm install
+npm run dev
+```
+
+The first start takes a few minutes, because it compiles everything once.
+
+| Command | What it does |
+| --- | --- |
+| `npm test` | Runs all tests |
+| `npm run build` | Builds the app and a `.deb` package in `target/release/bundle/deb/` |
+| `cargo run --release -p stock-view-engine --example speed` | Measures the engine |
+
+## Drawing
+
+| Key | Action |
+| --- | --- |
+| `T` | Trend line |
+| `L` | Price level |
+| `R` | Rectangle |
+| `V` or `Esc` | Select and move |
+| `Delete` | Delete the selected drawing |
+| `Ctrl+Z` | Undo |
+
+Click twice to place a trend line or rectangle, or press and drag.
+
+## How it is built
+
+| Folder | Contents |
+| --- | --- |
+| `crates/engine` | The Rust engine: price feeds, candles and indicators. It has no interface code, so other platforms can reuse it. |
+| `src-tauri` | The desktop app. It runs the engine and streams price changes to the window with [Tauri](https://tauri.app/). |
+| `src` | The window: charts, drawing tools and lists, in TypeScript. |
+
+To add a price source, implement the `Feed` trait in `crates/engine/src/feed.rs` and use it in `src-tauri/src/main.rs`. Keep API keys out of the repository: `.env` files are already ignored by Git.
+
+## Credits
+
+Charts are drawn with [Lightweight Charts™](https://github.com/tradingview/lightweight-charts) by [TradingView](https://www.tradingview.com/), under the Apache 2.0 license. Stock View is not affiliated with TradingView.
+
+Nothing in this app is financial advice.
