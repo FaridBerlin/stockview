@@ -33,6 +33,8 @@ export class StockChart {
   constructor(container: HTMLElement) {
     this.api = createChart(container, {
       autoSize: true,
+      // The license asks for a visible link to TradingView. It is in the About window instead.
+      layout: { attributionLogo: false },
       crosshair: { mode: 0 },
       timeScale: {
         rightOffset: 8,
@@ -67,8 +69,8 @@ export class StockChart {
 
   applyTheme(): void {
     const surface = cssColor('--surface');
-    const up = cssColor('--up');
-    const down = cssColor('--down');
+    const up = cssColor('--candle-up');
+    const down = cssColor('--candle-down');
     const grid = { color: cssColor('--grid') };
     this.api.applyOptions({
       layout: {
@@ -82,9 +84,8 @@ export class StockChart {
       timeScale: { borderColor: cssColor('--line') },
       rightPriceScale: { borderColor: cssColor('--line') },
     });
-    // Rising candles are hollow, so direction does not depend on telling the colors apart.
     this.candles.applyOptions({
-      upColor: surface, borderUpColor: up, wickUpColor: up,
+      upColor: up, borderUpColor: up, wickUpColor: up,
       downColor: down, borderDownColor: down, wickDownColor: down,
       priceLineColor: cssColor('--ink-soft'),
     });
@@ -108,12 +109,13 @@ export class StockChart {
     this.api.timeScale().setVisibleLogicalRange({ from: bars.length - 130, to: bars.length + 8 });
   }
 
-  /** Redraws only the newest bar, or adds one. */
-  update(tail: ChartTail): void {
+  /** Redraws only the newest bar, or adds one. Returns whether it added one. */
+  update(tail: ChartTail): boolean {
     const { bar } = tail;
     const last = this.times.length - 1;
-    if (last >= 0 && bar.time < this.times[last]!) return;
-    if (bar.time === this.times[last]) {
+    if (last >= 0 && bar.time < this.times[last]!) return false;
+    const added = bar.time !== this.times[last];
+    if (!added) {
       this.bars[last] = bar;
     } else {
       this.bars.push(bar);
@@ -125,6 +127,7 @@ export class StockChart {
       const value = tail[id];
       if (value !== null) this.overlays[id].update({ time: bar.time as UTCTimestamp, value });
     }
+    return added;
   }
 
   showOverlay(id: OverlayId, visible: boolean): void {
@@ -175,6 +178,28 @@ export class StockChart {
 
   priceToY(price: number): number | null {
     return this.candles.priceToCoordinate(price);
+  }
+
+  indexOf(time: number): number {
+    return timeToIndex(this.times, time);
+  }
+
+  /** The times at the left and right edge, with one bar to spare on each side. */
+  visibleTimes(): [number, number] {
+    const range = this.api.timeScale().getVisibleLogicalRange();
+    if (!range) return [0, 0];
+    return [indexToTime(this.times, range.from - 1), indexToTime(this.times, range.to + 1)];
+  }
+
+  /** Scrolls to a period, unless it is in view already. */
+  reveal(from: number, to: number): void {
+    const range = this.api.timeScale().getVisibleLogicalRange();
+    if (!range) return;
+    const [first, last] = [this.indexOf(from), this.indexOf(to)];
+    if (first >= range.from && last <= range.to) return;
+    const width = Math.max(range.to - range.from, (last - first) * 1.5);
+    const middle = (first + last) / 2;
+    this.api.timeScale().setVisibleLogicalRange({ from: middle - width / 2, to: middle + width / 2 });
   }
 
   /** Moves a time sideways by a number of bars. */

@@ -11,7 +11,8 @@ use std::{
 
 use serde::Serialize;
 use stock_view_engine::{
-    Alpaca, AlpacaOptions, Chart, ChartTail, Credentials, Feed, FeedInfo, Quote, SampleFeed, Stock, Timeframe,
+    Alpaca, AlpacaOptions, Chart, ChartTail, Credentials, Feed, FeedInfo, Level, Method, MethodInfo,
+    MethodResult, Quote, SampleFeed, Stock, Timeframe, TrendLine,
 };
 use tauri::{State, ipc::Channel};
 
@@ -124,6 +125,16 @@ impl Market {
         }
         Ok(ChartReply { id, chart })
     }
+
+    /// Runs `work` on the open chart with the market's time, unless another one was opened since.
+    fn with_chart<T>(&self, id: u64, work: impl FnOnce(&Chart, i64) -> T) -> Option<T> {
+        let (chart, now) = {
+            let inner = lock(&self.0);
+            let open = inner.open.as_ref().filter(|open| open.id == id)?;
+            (open.chart.clone(), inner.feed.now())
+        };
+        Some(work(&chart, now))
+    }
 }
 
 impl Inner {
@@ -226,6 +237,27 @@ pub fn open_chart(
     market.open(symbol, timeframe)
 }
 
+#[tauri::command]
+pub fn find_levels(market: State<'_, Market>, chart: u64) -> Option<Vec<Level>> {
+    market.with_chart(chart, |chart, _| stock_view_engine::find_levels(chart.bars()))
+}
+
+#[tauri::command]
+pub fn find_trend_lines(market: State<'_, Market>, chart: u64) -> Option<Vec<TrendLine>> {
+    market.with_chart(chart, |chart, _| stock_view_engine::find_trend_lines(chart.bars()))
+}
+
+/// The trading methods that can be shown on a chart.
+#[tauri::command]
+pub fn methods() -> Vec<MethodInfo> {
+    Method::ALL.map(Method::info).into()
+}
+
+#[tauri::command(async)]
+pub fn apply_method(market: State<'_, Market>, chart: u64, method: Method) -> Option<MethodResult> {
+    market.with_chart(chart, |chart, now| method.apply(chart, now))?
+}
+
 /// Streams price changes until the window closes or subscribes again.
 #[tauri::command]
 pub fn subscribe(market: State<'_, Market>, updates: Channel<Update>) {
@@ -280,6 +312,21 @@ mod tests {
                 seen += 1;
             }
         }
+    }
+
+    #[test]
+    fn every_method_works_on_its_timeframes() {
+        let market = market();
+        for method in Method::ALL {
+            for &timeframe in method.info().timeframes {
+                let id = market.open("NRDV".into(), timeframe).unwrap().id;
+                let result = market.with_chart(id, |chart, now| method.apply(chart, now)).unwrap().unwrap();
+                assert!(!result.lines.is_empty() && result.summary.closed > 0, "{method:?} on {timeframe:?}");
+                assert!(market.with_chart(id - 1, |_, _| ()).is_none());
+            }
+        }
+        let week = market.open("NRDV".into(), Timeframe::Week).unwrap().id;
+        assert_eq!(market.with_chart(week, |chart, now| Method::Vwap.apply(chart, now)), Some(None));
     }
 
     #[test]

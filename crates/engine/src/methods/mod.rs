@@ -1,0 +1,197 @@
+//! Well-known trading methods, applied to a chart.
+//!
+//! Each method follows fixed rules and is checked against the past bars of the chart. That shows
+//! how the rules work and how they would have done, not what will happen next.
+
+mod math;
+mod rules;
+mod trades;
+
+use serde::{Deserialize, Serialize};
+
+pub use trades::{Outcome, Setup, Side, Summary};
+
+use crate::{Bar, Chart, LinePoint, Timeframe, session::bar_end};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Method {
+    OpeningRange,
+    Vwap,
+    Gap,
+    Scalping,
+    Momentum,
+    MeanReversion,
+    TrendPullback,
+    Breakout,
+    AverageCross,
+    DipBuying,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Style {
+    /// Positions are closed before the market closes.
+    Day,
+    /// Positions are held for days or weeks.
+    Swing,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MethodInfo {
+    pub id: Method,
+    pub name: &'static str,
+    pub style: Style,
+    /// Whether the rules need volume, which some price sources only report in part.
+    pub uses_volume: bool,
+    /// Timeframes the method works on. The first is the usual one.
+    pub timeframes: &'static [Timeframe],
+    pub idea: &'static str,
+    pub entry: &'static str,
+    pub exit: &'static str,
+}
+
+/// How a line should look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Look {
+    Fast,
+    Slow,
+    Edge,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MethodLine {
+    pub name: &'static str,
+    pub look: Look,
+    /// Separate pieces, for lines that start anew every day.
+    pub pieces: Vec<Vec<LinePoint>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MethodResult {
+    pub lines: Vec<MethodLine>,
+    /// Oldest first.
+    pub setups: Vec<Setup>,
+    pub summary: Summary,
+    /// The first bar that was checked.
+    pub since: Option<i64>,
+}
+
+const DAY: &[Timeframe] = &[Timeframe::FiveMinutes, Timeframe::FifteenMinutes];
+const SWING: &[Timeframe] = &[Timeframe::Day];
+
+impl Method {
+    pub const ALL: [Self; 10] = [
+        Self::OpeningRange,
+        Self::Vwap,
+        Self::Gap,
+        Self::Scalping,
+        Self::Momentum,
+        Self::MeanReversion,
+        Self::TrendPullback,
+        Self::Breakout,
+        Self::AverageCross,
+        Self::DipBuying,
+    ];
+
+    pub fn info(self) -> MethodInfo {
+        let (name, style, idea, entry, exit) = match self {
+            Self::OpeningRange => (
+                "Opening range (ORB)",
+                Style::Day,
+                "The first 15 minutes set a high and a low. A break out of that range can start the day's move.",
+                "The first candle that closes above the range (buy) or below it (short). One per day.",
+                "Stop at the other side of the range. Target at twice the risk.",
+            ),
+            Self::Vwap => (
+                "VWAP",
+                Style::Day,
+                "VWAP is the average price paid today, weighted by volume. In a trend, the price often returns to it and turns.",
+                "After at least three closes on one side of VWAP, a candle touches it and closes back on that side.",
+                "Stop behind that candle. Target at twice the risk.",
+            ),
+            Self::Gap => (
+                "Gap trading",
+                Style::Day,
+                "The stock opens at least 0.5% away from yesterday's close. The gap either continues or fills.",
+                "After 15 minutes, a close beyond the range in the gap's direction follows it. A close on the other side bets that the gap fills.",
+                "Stop at the other side of the range. Target at twice the risk, or at yesterday's close when the gap fills.",
+            ),
+            Self::Scalping => (
+                "Scalping",
+                Style::Day,
+                "Many quick trades for small gains. Scalpers often use 1-minute charts, so 5 minutes is a slow version. Costs matter most here.",
+                "The 9-bar average crosses the 21-bar average, with the price on the same side of VWAP.",
+                "Stop behind the last five candles. Target equal to the risk.",
+            ),
+            Self::Momentum => (
+                "Momentum",
+                Style::Day,
+                "A strong move on high volume tends to attract more buyers for a while.",
+                "A close above the last 20 candles, with at least twice their average volume.",
+                "Stop below the last three candles. Target at twice the risk.",
+            ),
+            Self::MeanReversion => (
+                "Mean reversion",
+                Style::Day,
+                "After an extreme move, the price often returns to its average.",
+                "The price closes outside a Bollinger band with RSI below 30 or above 70, then closes back inside.",
+                "Stop behind the last three candles. Target at the middle band.",
+            ),
+            Self::TrendPullback => (
+                "Trend pullback",
+                Style::Swing,
+                "In an uptrend, buy a dip instead of chasing a high.",
+                "The 20-day average is above a rising 50-day average. A candle dips to the 20-day average and closes above it.",
+                "Stop below the last three candles. Target at twice the risk.",
+            ),
+            Self::Breakout => (
+                "20-day breakout",
+                Style::Swing,
+                "A new 20-day high can be the start of a longer trend.",
+                "A close above the highest price of the last 20 days.",
+                "Sell on a close below the lowest price of the last 10 days. Stop at twice the average daily range.",
+            ),
+            Self::AverageCross => (
+                "Average crossover",
+                Style::Swing,
+                "Follow the trend when a short average crosses a long one. It is slow, and loses in sideways markets.",
+                "The 20-day average crosses above the 50-day average.",
+                "Sell when it crosses back below. Stop at three times the average daily range.",
+            ),
+            Self::DipBuying => (
+                "Dip buying (RSI 2)",
+                Style::Swing,
+                "In a long uptrend, a short sharp fall often recovers within days.",
+                "The price is above its 200-day average and the 2-day RSI falls below 10.",
+                "Sell on a close above the 5-day average. Stop at three times the average daily range.",
+            ),
+        };
+        let timeframes = if style == Style::Day { DAY } else { SWING };
+        let uses_volume = matches!(self, Self::Vwap | Self::Scalping | Self::Momentum);
+        MethodInfo { id: self, name, style, uses_volume, timeframes, idea, entry, exit }
+    }
+
+    /// Applies the method to every finished bar. A bar still in progress could change its mind.
+    /// Returns nothing if the method does not work on the chart's timeframe.
+    pub fn apply(self, chart: &Chart, now: i64) -> Option<MethodResult> {
+        let info = self.info();
+        let timeframe = chart.timeframe();
+        if !info.timeframes.contains(&timeframe) {
+            return None;
+        }
+        let bars = chart.bars();
+        let finished = bars.iter().rposition(|b| bar_end(timeframe, b.time) <= now).map_or(0, |i| i + 1);
+        let bars: &[Bar] = &bars[..finished];
+        let rules::Plan { lines, entries, leave } = rules::plan(self, bars);
+        let setups = trades::follow(bars, &entries, (info.style == Style::Day).then_some(timeframe), &*leave);
+        Some(MethodResult {
+            lines,
+            summary: Summary::of(&setups),
+            setups,
+            since: bars.first().map(|b| b.time),
+        })
+    }
+}

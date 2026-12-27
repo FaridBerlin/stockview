@@ -204,6 +204,10 @@ impl Feed for Alpaca {
         }
     }
 
+    fn now(&self) -> i64 {
+        (self.shared.clock)()
+    }
+
     fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError> {
         let query = query.trim().to_lowercase();
         let mut found: Vec<_> = self

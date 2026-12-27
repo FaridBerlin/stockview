@@ -54,6 +54,20 @@ pub fn bar_start(timeframe: Timeframe, time: i64) -> i64 {
     }
 }
 
+/// When the bar that opened at `start` is finished.
+pub fn bar_end(timeframe: Timeframe, start: i64) -> i64 {
+    let date = date_of(start);
+    let length = match timeframe {
+        Timeframe::FiveMinutes => 300,
+        Timeframe::FifteenMinutes => 900,
+        Timeframe::Hour => 3600,
+        Timeframe::Day => SESSION_SECONDS,
+        // Weeks open on Monday and end on Friday.
+        Timeframe::Week => return open_of(date + Days::new(4)) + SESSION_SECONDS,
+    };
+    (start + length).min(open_of(date) + SESSION_SECONDS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +92,14 @@ mod tests {
         expect(Timeframe::Hour, at(2026, 12, 23, 11, 30));
         expect(Timeframe::Day, at(2026, 12, 23, 9, 30));
         expect(Timeframe::Week, at(2026, 12, 21, 9, 30));
+    }
+
+    #[test]
+    fn finds_the_end_of_each_bar() {
+        assert_eq!(bar_end(Timeframe::Hour, at(2026, 12, 23, 11, 30)), at(2026, 12, 23, 12, 30));
+        assert_eq!(bar_end(Timeframe::Hour, at(2026, 12, 23, 15, 30)), at(2026, 12, 23, 16, 0));
+        assert_eq!(bar_end(Timeframe::Day, at(2026, 12, 23, 9, 30)), at(2026, 12, 23, 16, 0));
+        assert_eq!(bar_end(Timeframe::Week, at(2026, 12, 21, 9, 30)), at(2026, 12, 25, 16, 0));
     }
 
     #[test]

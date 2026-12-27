@@ -43,6 +43,9 @@ pub struct Changes {
 pub trait Feed: Send + Sync {
     fn info(&self) -> FeedInfo;
 
+    /// The market's current time in Unix seconds. Simulated markets have their own.
+    fn now(&self) -> i64;
+
     /// The best matches for a symbol or company name, ignoring case.
     fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError>;
 

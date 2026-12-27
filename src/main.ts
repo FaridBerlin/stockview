@@ -1,32 +1,18 @@
 import '@fontsource-variable/public-sans';
 import './style.css';
 import { StockChart } from './chart';
-import { DrawingTools, type Tool } from './drawing-tools';
+import { $, el, setText } from './dom';
+import { DrawingTools, type Palette, type Tool } from './drawing-tools';
 import { engine } from './engine';
+import { compact, direction, money, price, signed } from './format';
+import type { MethodPalette } from './method-layer';
+import { Methods } from './methods';
 import { positionResult, totalResult, type Result } from './positions';
 import { savedFor } from './storage';
 import {
-  TIMEFRAMES, isIntraday, type MarketUpdate, type OverlayId, type Position, type Quote, type Source,
+  DRAWING_COLORS, TIMEFRAMES, isIntraday, type DrawingColor, type MarketUpdate, type OverlayId, type Position, type Quote, type Source,
   type StockInfo, type Timeframe,
 } from './types';
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-
-/** Builds an element. Text is always set as text, never parsed as HTML. */
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]
-): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const price = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
-const signed = (n: number, digits = 2) =>
-  `${n < 0 ? '−' : '+'}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
-const direction = (n: number) => (n < 0 ? 'down' : 'up');
 
 const stocks = new Map<string, StockInfo>();
 let source: Source;
@@ -44,8 +30,33 @@ let hoverTime: number | undefined;
 
 const chart = new StockChart($('chart'));
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-let drawingColors = { line: cssVar('--accent'), surface: cssVar('--surface') };
-const drawings = new DrawingTools($('chart'), chart, () => drawingColors, {
+const readPalette = (): Palette => ({
+  green: cssVar('--draw-green'),
+  red: cssVar('--draw-red'),
+  black: cssVar('--ink'),
+  surface: cssVar('--surface'),
+});
+const readMethodPalette = (): MethodPalette => ({
+  fast: cssVar('--sma20'),
+  slow: cssVar('--sma50'),
+  edge: cssVar('--vwap'),
+  good: cssVar('--draw-green'),
+  bad: cssVar('--draw-red'),
+  ink: cssVar('--ink'),
+  surface: cssVar('--surface'),
+});
+let palette = readPalette();
+let methodPalette = readMethodPalette();
+// Before the drawing tools, so the user's drawings are painted on top.
+const methods = new Methods(chart, () => methodPalette, {
+  chartId: () => chartId,
+  timeframe: () => timeframe,
+  openTimeframe: (tf) => showStock(symbol, tf),
+  sourceId: () => source.id,
+  change: () => renderOverlays(),
+  error: (reason) => showMessage(`Could not apply this method. ${describe(reason)}`),
+});
+const drawings = new DrawingTools($('chart'), chart, () => palette, {
   change: (list) => saved.saveDrawings(symbol, list),
   state: () => renderTools(),
 });
@@ -83,6 +94,7 @@ async function showStock(nextSymbol: string, nextTimeframe = timeframe): Promise
     }
     showMessage('');
     renderAll();
+    void methods.chartChanged();
   } catch (error) {
     if (mine === request) showMessage(`Could not load ${nextSymbol}. ${describe(error)}`);
   } finally {
@@ -102,8 +114,10 @@ async function loadNames(symbols: string[]): Promise<void> {
 function applyUpdate(update: MarketUpdate): void {
   for (const quote of update.quotes) quotes.set(quote.symbol, quote);
   if (!update.chart) return;
-  if (update.chart.id === chartId) chart.update(update.chart);
-  else if (update.chart.id > chartId) early.push({ ...update, quotes: [] });
+  if (update.chart.id === chartId) {
+    // A new candle means that the one before it is finished.
+    if (chart.update(update.chart)) void methods.refresh();
+  } else if (update.chart.id > chartId) early.push({ ...update, quotes: [] });
 }
 
 let framePending = false;
@@ -145,13 +159,15 @@ const overlays: { id: OverlayId; label: string; on: boolean }[] = [
 
 function renderOverlays(): void {
   $('overlays').replaceChildren(...overlays.map((o) => {
-    const unavailable = o.id === 'vwap' && !isIntraday(timeframe);
+    const reason = methods.active ? 'Hidden while a trading method is shown'
+      : o.id === 'vwap' && !isIntraday(timeframe) ? 'VWAP is available on 5m, 15m and 1h' : '';
+    chart.showOverlay(o.id, o.on && !methods.active);
     const box = el('input', {
-      type: 'checkbox', checked: o.on, disabled: unavailable,
+      type: 'checkbox', checked: o.on, disabled: reason !== '',
       onchange: () => { o.on = box.checked; chart.showOverlay(o.id, o.on); },
     });
     const swatch = el('span', { className: `swatch ${o.id}` });
-    return el('label', { title: unavailable ? 'VWAP is available on 5m, 15m and 1h' : '' }, box, swatch, o.label);
+    return el('label', { title: reason }, box, swatch, o.label);
   }));
 }
 
@@ -179,46 +195,95 @@ chart.api.subscribeCrosshairMove((e) => {
   if (symbol) renderReadout(hoverTime);
 });
 
-const ICONS: Record<Tool | 'undo' | 'delete' | 'clear', string> = {
+const ICONS: Record<Tool | 'find' | 'findTrend' | 'undo' | 'delete' | 'clear', string> = {
   select: 'M5 3l12 8-6 1-3 6z',
   trend: 'M4 17L16 5M4 17m-1.8 0a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0M16 5m-1.8 0a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0',
-  level: 'M2 10h16M2 5h3M2 15h3',
+  level: 'M2 10h16',
   rect: 'M3 5h14v10H3z',
+  text: 'M4 6V4h12v2M10 4v12M8 16h4',
+  find: 'M2 4h16M2 16h16M3 13l4-6 4 5 3-5 3 4',
+  findTrend: 'M2 13L17 4M3 18L18 9M4 14l4 0 3-5 4 2',
   undo: 'M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 10H9',
   delete: 'M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11',
   clear: 'M4 4l12 12M16 4L4 16',
 };
 
 function renderTools(): void {
-  const button = (icon: keyof typeof ICONS, label: string, action: () => void, state: { pressed?: boolean; disabled?: boolean }) => {
+  type State = { pressed?: boolean; disabled?: boolean };
+  const button = (icon: keyof typeof ICONS, name: string, hint: string, action: () => void, state: State = {}) => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 20 20');
     svg.setAttribute('aria-hidden', 'true');
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', ICONS[icon]);
     svg.append(path);
-    const b = el('button', { type: 'button', title: label, disabled: state.disabled ?? false, onclick: action }, svg);
-    b.setAttribute('aria-label', label);
+    const b = el('button', { type: 'button', title: hint, disabled: state.disabled ?? false, onclick: action }, svg, name);
+    b.dataset.tool = icon;
     if (state.pressed !== undefined) b.setAttribute('aria-pressed', String(state.pressed));
     return b;
   };
-  const tool = (id: Tool, label: string) =>
-    button(id, label, () => drawings.setTool(id), { pressed: drawings.activeTool === id });
-  const focused = document.activeElement?.closest('#tools') ? document.activeElement.getAttribute('aria-label') : null;
+  const tool = (id: Tool, name: string, hint: string) =>
+    button(id, name, hint, () => drawings.setTool(id), { pressed: drawings.activeTool === id });
+  /** One click chooses both the line and its color. */
+  const line = (color: DrawingColor) => {
+    const b = button('level', `${color[0]!.toUpperCase()}${color.slice(1)} line`, `Horizontal line in ${color}${color === drawings.activeColor ? ' (L)' : ''}`, () => {
+      drawings.setTool('level');
+      drawings.setColor(color);
+    }, { pressed: drawings.activeTool === 'level' && drawings.activeColor === color });
+    b.dataset.tool = `${color}-line`;
+    b.classList.add(color);
+    return b;
+  };
+  const colors = el('div', { className: 'colors' }, 'Color', ...DRAWING_COLORS.map((color) => {
+    const b = el('button', { type: 'button', title: `Draw in ${color}, or change the selected drawing`, className: color, onclick: () => drawings.setColor(color) });
+    b.dataset.tool = color;
+    b.setAttribute('aria-label', `Draw in ${color}`);
+    b.setAttribute('aria-pressed', String(drawings.activeColor === color));
+    return b;
+  }));
+  colors.setAttribute('role', 'group');
+  colors.setAttribute('aria-label', 'Drawing color');
+
+  // Rebuilding the buttons would drop the keyboard focus, so it is put back.
+  const active = document.activeElement;
+  const focused = active instanceof HTMLElement && active.closest('#tools') ? active.dataset.tool : undefined;
   $('tools').replaceChildren(
-    tool('select', 'Select and move (V)'),
-    tool('trend', 'Trend line (T)'),
-    tool('level', 'Price level (L)'),
-    tool('rect', 'Rectangle (R)'),
-    el('hr'),
-    button('undo', 'Undo (Ctrl+Z)', () => drawings.undo(), { disabled: !drawings.canUndo }),
-    button('delete', 'Delete selected drawing (Delete)', () => drawings.removeSelected(), { disabled: !drawings.hasSelection }),
-    button('clear', 'Remove all drawings on this stock', () => drawings.clear(), { disabled: !drawings.count }),
+    ...DRAWING_COLORS.map(line),
+    tool('select', 'Select', 'Select and move (V)'),
+    tool('trend', 'Slope', 'Line between two points (T)'),
+    tool('rect', 'Box', 'Rectangle (R)'),
+    tool('text', 'Text', 'Write on the chart (N)'),
+    button('find', 'Auto levels', 'Draw support and resistance where the price has turned around before', () => void findLevels()),
+    button('findTrend', 'Auto trend', 'Draw trend lines along the lows and highs', () => void findTrendLines()),
+    colors,
+    button('undo', 'Undo', 'Undo (Ctrl+Z)', () => drawings.undo(), { disabled: !drawings.canUndo }),
+    button('delete', 'Delete', 'Delete the selected drawing (Delete)', () => drawings.removeSelected(), { disabled: !drawings.hasSelection }),
+    button('clear', 'Clear all', 'Remove all drawings on this stock', () => drawings.clear(), { disabled: !drawings.count }),
   );
-  if (focused) $('tools').querySelector<HTMLElement>(`[aria-label="${focused}"]`)?.focus();
+  if (focused) $('tools').querySelector<HTMLElement>(`[data-tool="${focused}"]`)?.focus();
 }
 
-const TOOL_KEYS: Record<string, Tool> = { v: 'select', t: 'trend', l: 'level', r: 'rect' };
+async function findLevels(): Promise<void> {
+  try {
+    const levels = await engine.findLevels(chartId);
+    if (levels) drawings.showLevels(levels);
+  } catch (error) {
+    showMessage(`Could not find levels. ${describe(error)}`);
+  }
+}
+
+async function findTrendLines(): Promise<void> {
+  try {
+    const lines = await engine.findTrendLines(chartId);
+    if (!lines) return;
+    drawings.showTrendLines(lines);
+    showMessage(lines.length ? '' : 'No trend line fits this chart: every line through its turning points has been broken.');
+  } catch (error) {
+    showMessage(`Could not find trend lines. ${describe(error)}`);
+  }
+}
+
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', t: 'trend', l: 'level', r: 'rect', n: 'text' };
 
 window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).closest?.('input, textarea, select')) return;
@@ -233,17 +298,15 @@ window.addEventListener('keydown', (e) => {
     drawings.setTool('select');
   } else {
     const tool = TOOL_KEYS[e.key.toLowerCase()];
-    if (tool) drawings.setTool(tool);
+    if (!tool) return;
+    // Otherwise the letter would also be typed into a text box that opens now.
+    e.preventDefault();
+    drawings.setTool(tool);
   }
 });
 
 /** Updates the numbers in a list in place, so live prices never disturb a click or keyboard focus. */
 const refreshFigures = new Map<'watchlist' | 'positions', () => void>();
-
-const setText = (node: HTMLElement, text: string, className?: string) => {
-  if (node.textContent !== text) node.textContent = text;
-  if (className !== undefined && node.className !== className) node.className = className;
-};
 
 function renderWatchlist(): void {
   refreshFigures.delete('watchlist');
@@ -400,7 +463,8 @@ $<HTMLFormElement>('add-position').addEventListener('submit', async (e) => {
 });
 
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  drawingColors = { line: cssVar('--accent'), surface: cssVar('--surface') };
+  palette = readPalette();
+  methodPalette = readMethodPalette();
   chart.applyTheme();
 });
 
@@ -429,6 +493,8 @@ async function useSource(next: Source): Promise<void> {
   ]);
   if (source.warning) showMessage(source.warning);
 }
+
+$('about').addEventListener('click', () => $<HTMLDialogElement>('about-dialog').showModal());
 
 const dialog = $<HTMLDialogElement>('source-dialog');
 const keyBox = $<HTMLInputElement>('alpaca-key');
@@ -488,6 +554,7 @@ const SAMPLE: Source = {
 
 async function start(): Promise<void> {
   renderTools();
+  await methods.load();
   let first: Source;
   try {
     first = await engine.start();

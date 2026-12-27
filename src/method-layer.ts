@@ -1,0 +1,163 @@
+import type { AutoscaleInfo, IPrimitivePaneRenderer, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from 'lightweight-charts';
+import type { StockChart } from './chart';
+import { price } from './format';
+import { spread } from './geometry';
+import type { MethodLine, Setup } from './types';
+
+export interface MethodPalette {
+  fast: string;
+  slow: string;
+  edge: string;
+  good: string;
+  bad: string;
+  ink: string;
+  surface: string;
+}
+
+const MARKER = 6;
+const LABEL_HEIGHT = 16;
+/** An open setup is drawn a few bars into the empty space on the right. */
+const OPEN_BARS = 6;
+
+/** Paints a method's lines, its past entries and one setup in detail, below the user's drawings. */
+export class MethodLayer {
+  private lines: MethodLine[] = [];
+  private setups: Setup[] = [];
+  private detail: Setup | undefined;
+  private repaint: () => void = () => {};
+
+  constructor(private readonly chart: StockChart, private readonly palette: () => MethodPalette) {
+    chart.candles.attachPrimitive(this.primitive());
+  }
+
+  show(lines: MethodLine[], setups: Setup[], detail: Setup | undefined): void {
+    this.lines = lines;
+    this.setups = setups;
+    this.detail = detail;
+    this.repaint();
+  }
+
+  private primitive(): ISeriesPrimitive<Time> {
+    const renderer: IPrimitivePaneRenderer = {
+      draw: (target) => target.useMediaCoordinateSpace(({ context }) => this.paint(context)),
+    };
+    const views = [{ zOrder: () => 'normal' as const, renderer: () => renderer }];
+    return {
+      attached: (p: SeriesAttachedParameter<Time>) => { this.repaint = p.requestUpdate; },
+      paneViews: () => views,
+      autoscaleInfo: (from: Logical, to: Logical) => this.priceRange(from, to),
+    };
+  }
+
+  /** Keeps the stop and target in view while the setup itself is. */
+  private priceRange(from: Logical, to: Logical): AutoscaleInfo | null {
+    if (!this.detail) return null;
+    const { time, until, entry, stop, target } = this.detail;
+    if (this.chart.indexOf(until) < from || this.chart.indexOf(time) > to) return null;
+    const prices = [entry, stop, target ?? entry];
+    return { priceRange: { minValue: Math.min(...prices), maxValue: Math.max(...prices) } };
+  }
+
+  private paint(ctx: CanvasRenderingContext2D): void {
+    if (!this.lines.length) return;
+    const palette = this.palette();
+    const [from, to] = this.chart.visibleTimes();
+    const labels = this.detail && this.detail.until >= from ? this.paintSetup(ctx, this.detail, palette) : undefined;
+
+    ctx.save();
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    for (const line of this.lines) {
+      ctx.strokeStyle = palette[line.look];
+      ctx.setLineDash(line.look === 'edge' ? [6, 4] : []);
+      for (const piece of line.pieces) {
+        ctx.beginPath();
+        for (const point of piece) {
+          if (point.time < from || point.time > to) continue;
+          const at = this.chart.toScreen({ time: point.time, price: point.value });
+          if (at) ctx.lineTo(at.x, at.y);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    for (const setup of this.setups) {
+      if (setup.time >= from && setup.time <= to) this.paintMarker(ctx, setup, palette);
+    }
+    labels?.();
+  }
+
+  /** A triangle below the candle for buying, or above it for going short. */
+  private paintMarker(ctx: CanvasRenderingContext2D, setup: Setup, palette: MethodPalette): void {
+    const bar = this.chart.barAt(setup.time)?.bar;
+    const buy = setup.side === 'buy';
+    const at = bar && this.chart.toScreen({ time: setup.time, price: buy ? bar.low : bar.high });
+    if (!at) return;
+    const away = buy ? 1 : -1;
+    const tip = at.y + away * 5;
+    ctx.beginPath();
+    ctx.moveTo(at.x, tip);
+    ctx.lineTo(at.x - MARKER, tip + away * MARKER * 1.7);
+    ctx.lineTo(at.x + MARKER, tip + away * MARKER * 1.7);
+    ctx.closePath();
+    ctx.fillStyle = buy ? palette.good : palette.bad;
+    ctx.strokeStyle = palette.surface;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fill();
+  }
+
+  /** Paints a setup's risk and reward, and returns a function that adds the labels on top of everything else. */
+  private paintSetup(ctx: CanvasRenderingContext2D, setup: Setup, palette: MethodPalette): (() => void) | undefined {
+    const end = setup.outcome === 'open' ? this.chart.shiftTime(setup.until, OPEN_BARS) : setup.until;
+    const start = this.chart.toScreen({ time: setup.time, price: setup.entry });
+    const stop = this.chart.toScreen({ time: end, price: setup.stop });
+    const target = setup.target === null ? null : this.chart.toScreen({ time: end, price: setup.target });
+    if (!start || !stop) return undefined;
+    const width = Math.max(stop.x - start.x, 24);
+
+    const levels = [
+      { y: start.y, color: palette.ink, text: `Entry ${price.format(setup.entry)}` },
+      { y: stop.y, color: palette.bad, text: `Stop ${price.format(setup.stop)}` },
+      ...(target ? [{ y: target.y, color: palette.good, text: `Target ${price.format(setup.target!)}` }] : []),
+    ].sort((a, b) => a.y - b.y);
+
+    ctx.save();
+    ctx.globalAlpha = 0.14;
+    for (const [y, color] of [[stop.y, palette.bad], [target?.y ?? start.y, palette.good]] as const) {
+      ctx.fillStyle = color;
+      ctx.fillRect(start.x, Math.min(start.y, y), width, Math.abs(y - start.y));
+    }
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1.5;
+    for (const { y, color } of levels) {
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(start.x, y);
+      ctx.lineTo(start.x + width, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    return () => {
+      ctx.save();
+      ctx.font = `600 12px ${getComputedStyle(document.body).fontFamily}`;
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = palette.surface;
+      const positions = spread(levels.map((l) => l.y), LABEL_HEIGHT);
+      levels.forEach(({ color, text }, i) => {
+        // Left of the setup when there is no room on its right.
+        const length = ctx.measureText(text).width;
+        const right = start.x + width + 6;
+        const x = right + length < this.chart.plotSize().width ? right : start.x - length - 6;
+        ctx.strokeText(text, x, positions[i]!);
+        ctx.fillStyle = color;
+        ctx.fillText(text, x, positions[i]!);
+      });
+      ctx.restore();
+    };
+  }
+}

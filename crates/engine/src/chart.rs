@@ -82,6 +82,10 @@ impl Chart {
         chart
     }
 
+    pub fn timeframe(&self) -> Timeframe {
+        self.timeframe
+    }
+
     pub fn bars(&self) -> &[Bar] {
         &self.bars
     }

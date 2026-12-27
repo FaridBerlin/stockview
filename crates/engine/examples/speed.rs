@@ -4,7 +4,7 @@ use std::{
     hint::black_box,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use stock_view_engine::{Chart, Feed, SampleFeed, Timeframe, Trade};
+use stock_view_engine::{Chart, Feed, Method, SampleFeed, Timeframe, Trade};
 
 fn main() {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock is after 1970").as_secs() as i64;
@@ -30,5 +30,16 @@ fn main() {
             bars.len(),
             started.elapsed() / trades as u32
         );
+        for method in Method::ALL {
+            let started = Instant::now();
+            if let Some(result) = method.apply(&chart, now) {
+                println!(
+                    "  {:<20} {:>4} setups in {:.1?}",
+                    method.info().name,
+                    result.setups.len(),
+                    started.elapsed()
+                );
+            }
+        }
     }
 }

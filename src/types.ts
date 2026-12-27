@@ -65,10 +65,82 @@ export interface Point {
   price: number;
 }
 
-export type Drawing =
-  | { id: string; kind: 'trend'; a: Point; b: Point }
-  | { id: string; kind: 'level'; price: number }
-  | { id: string; kind: 'rect'; a: Point; b: Point };
+export const DRAWING_COLORS = ['green', 'red', 'black'] as const;
+export type DrawingColor = (typeof DRAWING_COLORS)[number];
+
+export type Drawing = {
+  id: string;
+  /** Missing on drawings saved before colors could be chosen. They are shown in black. */
+  color?: DrawingColor;
+} & (
+  | { kind: 'trend'; a: Point; b: Point; found?: boolean }
+  | { kind: 'rect'; a: Point; b: Point }
+  | { kind: 'text'; at: Point; text: string }
+  | {
+      kind: 'level';
+      price: number;
+      /** Shown above the line. */
+      note?: string;
+      /** Found by the app, like trend lines with this mark. Replaced by the next search, unless the user moves it. */
+      found?: boolean;
+    }
+);
+
+/** A price where the stock has turned around before. */
+export interface FoundLevel {
+  kind: 'support' | 'resistance';
+  price: number;
+  touches: number;
+}
+
+/** A sloped line along the lows or highs, up to the newest bar. */
+export interface FoundTrendLine {
+  kind: 'support' | 'resistance';
+  startTime: number;
+  startPrice: number;
+  endTime: number;
+  endPrice: number;
+  touches: number;
+}
+
+/** A trading method. The rules are in crates/engine/src/methods. */
+export interface MethodInfo {
+  id: string;
+  name: string;
+  style: 'day' | 'swing';
+  usesVolume: boolean;
+  timeframes: Timeframe[];
+  idea: string;
+  entry: string;
+  exit: string;
+}
+
+export interface MethodLine {
+  name: string;
+  look: 'fast' | 'slow' | 'edge';
+  pieces: LinePoint[][];
+}
+
+/** A moment when a method's entry rule was met, and what happened then. */
+export interface Setup {
+  time: number;
+  side: 'buy' | 'short';
+  entry: number;
+  stop: number;
+  /** Null if the method leaves by its own rule instead. */
+  target: number | null;
+  outcome: 'open' | 'target' | 'stop' | 'rule' | 'dayEnd';
+  until: number;
+  /** Profit or loss as a multiple of the risk. */
+  result: number;
+}
+
+export interface MethodResult {
+  lines: MethodLine[];
+  setups: Setup[];
+  summary: { closed: number; won: number; average: number };
+  since: number | null;
+}
 
 export interface Position {
   id: string;
