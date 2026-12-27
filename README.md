@@ -2,7 +2,7 @@
 
 A fast desktop charting app for stocks, and only stocks. It runs on Linux, needs no account, and keeps your data on your computer.
 
-> **Prices are sample data for now.** The companies and prices in the app are invented, and time runs ten times faster than in a real market. Real prices are the next step.
+The app starts with sample data: invented companies, with time running ten times faster than in a real market. For real US prices, connect a free Alpaca account as described below.
 
 ## Features
 
@@ -12,12 +12,29 @@ A fast desktop charting app for stocks, and only stocks. It runs on Linux, needs
 - A watchlist, and your positions with profit and loss
 - Light and dark themes that follow your system
 
+## Real prices
+
+Stock View can show US stocks through [Alpaca](https://alpaca.markets/). A free paper account is enough, and it needs no card.
+
+1. Sign in to Alpaca, choose your **paper** account and create API keys.
+2. In Stock View, click **Sample data** at the top right and enter the keys.
+
+The keys are kept in your system's password store and sent only to Alpaca. Keys for a real-money account are refused.
+
+What the free plan includes:
+
+- Prices from all US exchanges, once they are 15 minutes old.
+- Live trades from one exchange, IEX, for 30 stocks at a time. Further stocks are refreshed every 15 seconds. Live volume is therefore lower than the full market's.
+- One connection at a time, so other apps that use the same live prices get in the way.
+
+Only regular trading hours are shown, 9:30 to 16:00 in New York.
+
 ## Run it from source
 
 You need [Node.js](https://nodejs.org/) 22 or newer, [Rust](https://rustup.rs/) 1.88 or newer, and on Ubuntu or Debian these packages:
 
 ```bash
-sudo apt install build-essential curl file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+sudo apt install build-essential curl file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config
 ```
 
 Then:
@@ -62,4 +79,10 @@ To add a price source, implement the `Feed` trait in `crates/engine/src/feed.rs`
 
 Charts are drawn with [Lightweight Charts™](https://github.com/tradingview/lightweight-charts) by [TradingView](https://www.tradingview.com/), under the Apache 2.0 license. Stock View is not affiliated with TradingView.
 
+Alpaca is a trademark of its owner. Each user needs their own Alpaca account and must follow its terms, which restrict sharing the data with others.
+
 Nothing in this app is financial advice.
+
+## License
+
+[MIT](LICENSE)

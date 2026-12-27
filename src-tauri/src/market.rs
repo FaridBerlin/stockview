@@ -1,15 +1,21 @@
 //! Connects the engine to the window: answers its requests and streams price changes to it.
+//!
+//! Commands marked `async` may wait for the network. They run on their own threads and never
+//! hold the lock while waiting, so live prices keep moving.
 
 use std::{
-    collections::HashSet,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
-use stock_view_engine::{Chart, ChartTail, Feed, Quote, Stock, Timeframe};
+use stock_view_engine::{
+    Alpaca, AlpacaOptions, Chart, ChartTail, Credentials, Feed, FeedInfo, Quote, SampleFeed, Stock, Timeframe,
+};
 use tauri::{State, ipc::Channel};
+
+use crate::keys;
 
 /// How often price changes are sent to the window. Faster than the eye can follow.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(50);
@@ -21,14 +27,25 @@ struct OpenChart {
 }
 
 struct Inner {
-    feed: Box<dyn Feed>,
+    feed: Arc<dyn Feed>,
     open: Option<OpenChart>,
-    charts_opened: u64,
+    charts_requested: u64,
     /// Only the newest subscriber gets updates, so reloading the window leaves no old stream behind.
     subscription: u64,
+    /// The last problem sent to the window, to report only changes.
+    problem: Option<String>,
 }
 
 pub struct Market(Arc<Mutex<Inner>>);
+
+/// The price source in use, after starting or switching.
+#[derive(Clone, Serialize)]
+pub struct Source {
+    #[serde(flatten)]
+    info: FeedInfo,
+    /// Something the user should know, although the source works.
+    warning: Option<String>,
+}
 
 #[derive(Clone, Serialize)]
 pub struct ChartReply {
@@ -42,6 +59,8 @@ pub struct ChartReply {
 pub struct Update {
     quotes: Vec<Quote>,
     chart: Option<TailUpdate>,
+    /// Why live prices are not arriving, or nothing if all is well.
+    problem: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -52,89 +71,159 @@ pub struct TailUpdate {
     tail: ChartTail,
 }
 
-impl Market {
-    pub fn new(feed: Box<dyn Feed>) -> Self {
-        Self(Arc::new(Mutex::new(Inner {
-            feed,
-            open: None,
-            charts_opened: 0,
-            subscription: 0,
-        })))
-    }
+pub fn sample() -> Arc<dyn Feed> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    Arc::new(SampleFeed::new(now))
 }
 
 fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
     inner.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl Inner {
-    fn open(&mut self, symbol: String, timeframe: Timeframe) -> Result<ChartReply, String> {
-        let bars = self
-            .feed
-            .history(&symbol, timeframe)
-            .map_err(|e| e.to_string())?;
+impl Market {
+    pub fn new(feed: Arc<dyn Feed>) -> Self {
+        Self(Arc::new(Mutex::new(Inner {
+            feed,
+            open: None,
+            charts_requested: 0,
+            subscription: 0,
+            problem: None,
+        })))
+    }
+
+    fn feed(&self) -> Arc<dyn Feed> {
+        Arc::clone(&lock(&self.0).feed)
+    }
+
+    fn source(&self, warning: Option<String>) -> Source {
+        Source { info: self.feed().info(), warning }
+    }
+
+    fn switch_to(&self, feed: Arc<dyn Feed>) {
+        let old = {
+            let mut inner = lock(&self.0);
+            inner.open = None;
+            // Charts still loading from the old source must not appear any more.
+            inner.charts_requested += 1;
+            std::mem::replace(&mut inner.feed, feed)
+        };
+        drop(old);
+    }
+
+    fn open(&self, symbol: String, timeframe: Timeframe) -> Result<ChartReply, String> {
+        let (id, feed) = {
+            let mut inner = lock(&self.0);
+            inner.charts_requested += 1;
+            (inner.charts_requested, Arc::clone(&inner.feed))
+        };
+        let bars = feed.history(&symbol, timeframe).map_err(|e| e.to_string())?;
         let chart = Chart::new(timeframe, &bars);
-        self.charts_opened += 1;
-        let id = self.charts_opened;
-        self.open = Some(OpenChart {
-            id,
-            symbol,
-            chart: chart.clone(),
-        });
+        let mut inner = lock(&self.0);
+        if inner.charts_requested == id {
+            inner.open = Some(OpenChart { id, symbol, chart: chart.clone() });
+        }
         Ok(ChartReply { id, chart })
     }
+}
 
+impl Inner {
     fn update(&mut self) -> Option<Update> {
-        let trades = self.feed.poll();
-        if trades.is_empty() {
-            return None;
-        }
+        let changes = self.feed.poll();
         let mut chart = None;
         if let Some(open) = &mut self.open {
-            for (_, trade) in trades.iter().filter(|(symbol, _)| *symbol == open.symbol) {
+            for (_, trade) in changes.trades.iter().filter(|(symbol, _)| *symbol == open.symbol) {
                 open.chart.apply(trade);
-                chart = open
-                    .chart
-                    .tail()
-                    .map(|tail| TailUpdate { id: open.id, tail });
+                chart = open.chart.tail().map(|tail| TailUpdate { id: open.id, tail });
             }
         }
-        let changed: HashSet<_> = trades.into_iter().map(|(symbol, _)| symbol).collect();
-        let quotes = changed
-            .iter()
-            .filter_map(|s| self.feed.quote(s).ok())
-            .collect();
-        Some(Update { quotes, chart })
+        let problem = self.feed.problem();
+        if changes.quotes.is_empty() && chart.is_none() && problem == self.problem {
+            return None;
+        }
+        self.problem.clone_from(&problem);
+        Some(Update { quotes: changes.quotes, chart, problem })
     }
 }
 
-#[tauri::command]
-pub fn feed_label(market: State<'_, Market>) -> String {
-    lock(&market.0).feed.label().to_owned()
+fn alpaca_options() -> AlpacaOptions {
+    #[allow(unused_mut)]
+    let mut options = AlpacaOptions::default();
+    // Lets a development build use a stand-in server. Left out of released apps, where it
+    // could be misused to send the keys elsewhere.
+    #[cfg(debug_assertions)]
+    if let Ok(host) = std::env::var("STOCK_VIEW_TEST_SERVER") {
+        options.trading_url = format!("http://{host}");
+        options.data_url = format!("http://{host}");
+        options.stream_url = format!("ws://{host}/stream");
+    }
+    options
+}
+
+/// Connects with the saved keys, if there are any. Fails if that does not work, and then the
+/// sample data stays in use.
+#[tauri::command(async)]
+pub fn start(market: State<'_, Market>) -> Result<Source, String> {
+    // Reloading the window asks again, although the connection is still there.
+    if market.feed().info().id == "alpaca" {
+        return Ok(market.source(None));
+    }
+    // Without a password store there are no saved keys, which is the same as a first start.
+    if let Ok(Some(credentials)) = keys::load() {
+        let feed = Alpaca::connect(credentials, alpaca_options()).map_err(|e| e.to_string())?;
+        market.switch_to(Arc::new(feed));
+    }
+    Ok(market.source(None))
+}
+
+#[tauri::command(async)]
+pub fn connect_alpaca(market: State<'_, Market>, key_id: &str, secret: &str) -> Result<Source, String> {
+    let credentials = Credentials { key_id: key_id.trim().to_owned(), secret: secret.trim().to_owned() };
+    let feed = Alpaca::connect(credentials.clone(), alpaca_options()).map_err(|e| e.to_string())?;
+    let warning = keys::save(&credentials).err().map(|reason| {
+        format!("Your keys could not be saved, so you will need to enter them again next time. {reason}")
+    });
+    market.switch_to(Arc::new(feed));
+    Ok(market.source(warning))
+}
+
+/// Forgets the keys and goes back to sample data.
+#[tauri::command(async)]
+pub fn disconnect_alpaca(market: State<'_, Market>) -> Source {
+    let warning = keys::delete()
+        .err()
+        .map(|reason| format!("Your keys could not be removed from the password store. {reason}"));
+    market.switch_to(sample());
+    market.source(warning)
+}
+
+#[tauri::command(async)]
+pub fn search(market: State<'_, Market>, query: &str) -> Result<Vec<Stock>, String> {
+    market.feed().search(query).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn search(market: State<'_, Market>, query: &str) -> Vec<Stock> {
-    lock(&market.0).feed.search(query)
+pub fn describe(market: State<'_, Market>, symbols: Vec<String>) -> Vec<Stock> {
+    market.feed().describe(&symbols)
 }
 
-/// Quotes for the symbols that have one. Unknown symbols are left out.
-#[tauri::command]
-pub fn quotes(market: State<'_, Market>, symbols: Vec<String>) -> Vec<Quote> {
-    let inner = lock(&market.0);
-    symbols
-        .iter()
-        .filter_map(|s| inner.feed.quote(s).ok())
-        .collect()
+#[tauri::command(async)]
+pub fn quotes(market: State<'_, Market>, symbols: Vec<String>) -> Result<Vec<Quote>, String> {
+    market.feed().quotes(&symbols).map_err(|e| e.to_string())
 }
 
+/// Chooses the stocks to stream, most important first.
 #[tauri::command]
+pub fn watch(market: State<'_, Market>, symbols: Vec<String>) {
+    market.feed().watch(&symbols);
+}
+
+#[tauri::command(async)]
 pub fn open_chart(
     market: State<'_, Market>,
     symbol: String,
     timeframe: Timeframe,
 ) -> Result<ChartReply, String> {
-    lock(&market.0).open(symbol, timeframe)
+    market.open(symbol, timeframe)
 }
 
 /// Streams price changes until the window closes or subscribes again.
@@ -144,6 +233,7 @@ pub fn subscribe(market: State<'_, Market>, updates: Channel<Update>) {
     let mine = {
         let mut inner = lock(&inner);
         inner.subscription += 1;
+        inner.problem = None;
         inner.subscription
     };
     thread::spawn(move || {
@@ -168,21 +258,21 @@ pub fn subscribe(market: State<'_, Market>, updates: Channel<Update>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stock_view_engine::SampleFeed;
+
+    fn market() -> Market {
+        Market::new(Arc::new(SampleFeed::new(1_798_372_800)))
+    }
 
     #[test]
     fn updates_only_carry_the_open_chart() {
-        let market = Market::new(Box::new(SampleFeed::new(1_798_372_800)));
-        let mut inner = lock(&market.0);
-        assert!(inner.open("NOPE".into(), Timeframe::Day).is_err());
-        inner.open("HALO".into(), Timeframe::Day).unwrap();
-        let reply = inner.open("NRDV".into(), Timeframe::FiveMinutes).unwrap();
+        let market = market();
+        assert!(market.open("NOPE".into(), Timeframe::Day).is_err());
+        market.open("HALO".into(), Timeframe::Day).unwrap();
+        let reply = market.open("NRDV".into(), Timeframe::FiveMinutes).unwrap();
         let mut seen = 0;
         while seen < 3 {
             thread::sleep(Duration::from_millis(5));
-            let Some(update) = inner.update() else {
-                continue;
-            };
+            let Some(update) = lock(&market.0).update() else { continue };
             if let Some(tail) = update.chart {
                 assert_eq!(tail.id, reply.id);
                 let quote = update.quotes.iter().find(|q| q.symbol == "NRDV").unwrap();
@@ -190,5 +280,13 @@ mod tests {
                 seen += 1;
             }
         }
+    }
+
+    #[test]
+    fn switching_the_source_closes_the_chart() {
+        let market = market();
+        market.open("NRDV".into(), Timeframe::Day).unwrap();
+        market.switch_to(sample());
+        assert!(lock(&market.0).open.is_none());
     }
 }

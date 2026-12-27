@@ -1,0 +1,278 @@
+//! Real US stock prices from Alpaca's free Basic plan.
+//!
+//! That plan has two kinds of data, and this feed joins them:
+//! - prices from all US exchanges, but only when they are at least 15 minutes old
+//! - live trades from one exchange, IEX, for up to 30 stocks
+//!
+//! Only regular trading hours are shown.
+
+mod book;
+mod rest;
+mod stream;
+
+use std::{
+    collections::HashMap,
+    fmt,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use book::Book;
+use rest::{Rest, Source};
+use stream::Stream;
+
+use crate::{
+    Bar, Changes, Feed, FeedError, FeedInfo, Quote, Stock, Timeframe, Trade,
+    session::{date_of, is_regular_hours},
+};
+
+const DAY: i64 = 86_400;
+/// How recent prices from all exchanges may be. One minute more than the plan's limit, to be safe.
+const DELAY: i64 = 16 * 60;
+/// How often prices are fetched for stocks that the live stream does not cover.
+const REFRESH: Duration = Duration::from_secs(15);
+/// Every so many refreshes, official closing prices are loaded again.
+const RELOAD_EVERY: u32 = 20;
+const SEARCH_LIMIT: usize = 20;
+
+/// API keys for an Alpaca paper account. Those keys cannot move real money.
+#[derive(Clone)]
+pub struct Credentials {
+    pub key_id: String,
+    pub secret: String,
+}
+
+/// Leaves the secret out, so it cannot end up in a log.
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credentials").finish_non_exhaustive()
+    }
+}
+
+/// Server addresses and the clock. Tests replace these; the app uses the default.
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub trading_url: String,
+    pub data_url: String,
+    pub stream_url: String,
+    /// The current time in Unix seconds.
+    pub clock: fn() -> i64,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            // The paper address refuses keys for a real-money account, which is what we want.
+            trading_url: "https://paper-api.alpaca.markets".into(),
+            data_url: "https://data.alpaca.markets".into(),
+            stream_url: "wss://stream.data.alpaca.markets/v2/iex".into(),
+            clock: || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
+        }
+    }
+}
+
+pub struct Alpaca {
+    shared: Arc<Shared>,
+    live: Mutex<mpsc::Receiver<(String, Trade)>>,
+    /// Closing this channel stops the refresh thread.
+    _running: mpsc::Sender<()>,
+}
+
+struct Shared {
+    rest: Rest,
+    clock: fn() -> i64,
+    /// Every stock Alpaca knows, by symbol.
+    stocks: HashMap<String, Stock>,
+    book: Mutex<Book>,
+    stream: Stream,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Alpaca {
+    /// Checks the keys, loads the list of stocks and starts the live stream.
+    pub fn connect(credentials: Credentials, options: Options) -> Result<Self, FeedError> {
+        let rest = Rest::new(&credentials, &options);
+        let stocks = rest.stocks()?;
+        let (send, live) = mpsc::channel();
+        let shared = Arc::new(Shared {
+            rest,
+            clock: options.clock,
+            stocks,
+            book: Mutex::default(),
+            stream: Stream::start(options.stream_url, credentials, send.clone()),
+        });
+        let (running, stop) = mpsc::channel();
+        thread::spawn({
+            let shared = Arc::clone(&shared);
+            move || shared.keep_fresh(&send, &stop)
+        });
+        Ok(Self { shared, live: Mutex::new(live), _running: running })
+    }
+}
+
+impl Shared {
+    /// Keeps prices moving for stocks beyond the stream's limit, or for all while it is down.
+    fn keep_fresh(&self, send: &mpsc::Sender<(String, Trade)>, stop: &mpsc::Receiver<()>) {
+        let mut rounds = 0;
+        while stop.recv_timeout(REFRESH) == Err(mpsc::RecvTimeoutError::Timeout) {
+            rounds += 1;
+            // A failed request is simply tried again in the next round.
+            if rounds % RELOAD_EVERY == 0 {
+                let _ = self.load_quotes(&self.stream.watched());
+            }
+            if !is_regular_hours((self.clock)()) {
+                continue;
+            }
+            for (symbol, trade) in self.rest.latest_trades(&self.stream.not_streamed()).unwrap_or_default() {
+                // The size may already be counted in a bar, so only the price is passed on.
+                let _ = send.send((symbol, Trade { size: 0.0, ..trade }));
+            }
+        }
+    }
+
+    fn known(&self, symbols: &[String]) -> Vec<String> {
+        symbols.iter().filter(|s| self.stocks.contains_key(*s)).cloned().collect()
+    }
+
+    fn load_quotes(&self, symbols: &[String]) -> Result<Vec<Quote>, FeedError> {
+        let symbols = self.known(symbols);
+        if symbols.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = (self.clock)();
+        // Twelve days always include two sessions, even around holidays.
+        let days = self.rest.bars(&symbols, "1Day", now - 12 * DAY, now - DELAY, Source::AllExchanges)?;
+        let latest = self.rest.latest_trades(&symbols)?;
+        let mut book = lock(&self.book);
+        for (symbol, bars) in &days {
+            book.set_closes(symbol, bars);
+        }
+        for (symbol, trade) in &latest {
+            if trade.time >= now - DELAY && is_regular_hours(trade.time) {
+                book.apply(symbol, trade);
+            }
+        }
+        Ok(symbols.iter().filter_map(|s| book.quote(s)).collect())
+    }
+
+    /// Regular-hours bars from `start` until now, complete except for the last few minutes.
+    fn intraday(&self, symbol: &str, step: &str, start: i64) -> Result<Vec<Bar>, FeedError> {
+        let now = (self.clock)();
+        // On a quarter hour, so that no bar mixes the two sources.
+        let split = (now - DELAY).div_euclid(900) * 900;
+        let one = [symbol.to_owned()];
+        let mut bars = Vec::new();
+        for (step, from, to, source) in
+            [(step, start, split - 1, Source::AllExchanges), ("5Min", split, now, Source::Iex)]
+        {
+            let mut part = self.rest.bars(&one, step, from, to, source)?;
+            bars.append(&mut part.remove(symbol).unwrap_or_default());
+        }
+        bars.retain(|b| is_regular_hours(b.time));
+        Ok(bars)
+    }
+
+    fn daily(&self, symbol: &str, years: i64) -> Result<Vec<Bar>, FeedError> {
+        let now = (self.clock)();
+        let today = date_of(now);
+        let one = [symbol.to_owned()];
+        let mut found =
+            self.rest.bars(&one, "1Day", now - years * 365 * DAY, now - DELAY, Source::AllExchanges)?;
+        let mut bars = found.remove(symbol).unwrap_or_default();
+        // Today's bar is built from intraday bars instead, so it can include the last few minutes.
+        let recent = self.intraday(symbol, "5Min", now - DAY)?;
+        if recent.iter().any(|b| date_of(b.time) == today) {
+            bars.retain(|b| date_of(b.time) < today);
+            bars.extend(recent.into_iter().filter(|b| date_of(b.time) == today));
+        }
+        Ok(bars)
+    }
+}
+
+impl Feed for Alpaca {
+    fn info(&self) -> FeedInfo {
+        FeedInfo {
+            id: "alpaca",
+            label: "Alpaca",
+            description: "Real US stock prices. Live trades come from one exchange, IEX, so live volume is \
+                          lower than the full market's. Older prices include all US exchanges.",
+            starter_symbols: &["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"],
+        }
+    }
+
+    fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError> {
+        let query = query.trim().to_lowercase();
+        let mut found: Vec<_> = self
+            .shared
+            .stocks
+            .values()
+            .filter_map(|stock| {
+                let symbol = stock.symbol.to_lowercase();
+                let name = stock.name.to_lowercase();
+                let rank = if symbol == query {
+                    0
+                } else if name.starts_with(&query) {
+                    1
+                } else if symbol.starts_with(&query) {
+                    2
+                } else if name.contains(&query) {
+                    3
+                } else {
+                    return None;
+                };
+                Some((rank, symbol.len(), symbol, stock))
+            })
+            .collect();
+        found.sort_unstable_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+        Ok(found.into_iter().take(SEARCH_LIMIT).map(|(.., stock)| stock.clone()).collect())
+    }
+
+    fn describe(&self, symbols: &[String]) -> Vec<Stock> {
+        symbols.iter().filter_map(|s| self.shared.stocks.get(s)).cloned().collect()
+    }
+
+    fn history(&self, symbol: &str, timeframe: Timeframe) -> Result<Vec<Bar>, FeedError> {
+        if !self.shared.stocks.contains_key(symbol) {
+            return Err(FeedError::UnknownSymbol(symbol.to_owned()));
+        }
+        let now = (self.shared.clock)();
+        let bars = match timeframe {
+            Timeframe::FiveMinutes | Timeframe::FifteenMinutes => {
+                self.shared.intraday(symbol, "5Min", now - 60 * DAY)
+            }
+            // Hours start at half past, so they are put together from quarter hours.
+            Timeframe::Hour => self.shared.intraday(symbol, "15Min", now - 180 * DAY),
+            Timeframe::Day => self.shared.daily(symbol, 5),
+            Timeframe::Week => self.shared.daily(symbol, 10),
+        }?;
+        if bars.is_empty() {
+            return Err(FeedError::NoPrices(symbol.to_owned()));
+        }
+        Ok(bars)
+    }
+
+    fn quotes(&self, symbols: &[String]) -> Result<Vec<Quote>, FeedError> {
+        self.shared.load_quotes(symbols)
+    }
+
+    fn watch(&self, symbols: &[String]) {
+        self.shared.stream.watch(self.shared.known(symbols));
+    }
+
+    fn poll(&self) -> Changes {
+        let trades: Vec<_> = lock(&self.live).try_iter().filter(|(_, t)| is_regular_hours(t.time)).collect();
+        let mut book = lock(&self.shared.book);
+        for (symbol, trade) in &trades {
+            book.apply(symbol, trade);
+        }
+        Changes { trades, quotes: book.take_changed() }
+    }
+
+    fn problem(&self) -> Option<String> {
+        self.shared.stream.problem()
+    }
+}

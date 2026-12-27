@@ -13,7 +13,8 @@
         <h1>Stock View</h1>
         <div class="segmented" id="timeframes" role="group" aria-label="Timeframe"></div>
         <div class="toggles" id="overlays" role="group" aria-label="Indicators"></div>
-        <p class="source" id="source"></p>
+        <p class="status" id="status" role="status"></p>
+        <button type="button" class="source" id="source"></button>
       </header>
 
       <div class="tools" id="tools" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical"></div>
@@ -33,7 +34,7 @@
           <ul id="watchlist" class="watchlist"></ul>
           <form id="add-stock" class="add-stock">
             <label for="stock-search">Add a stock</label>
-            <input id="stock-search" list="stock-options" placeholder="Symbol or name" autocomplete="off" />
+            <input id="stock-search" list="stock-options" placeholder="Symbol or name, or AAPL, KO, V" autocomplete="off" />
             <datalist id="stock-options"></datalist>
             <button type="submit">Add</button>
             <p class="hint" id="add-stock-error" role="alert"></p>
@@ -50,10 +51,33 @@
         </section>
         <footer>
           Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> Lightweight Charts™.
-          Times are New York time.
+          Times are New York time. Prices may be delayed or wrong, so check them with your broker.
         </footer>
       </aside>
     </div>
+    <dialog id="source-dialog" aria-labelledby="source-title">
+      <form id="alpaca-form" method="dialog">
+        <h2 id="source-title">Price source</h2>
+        <p id="source-description"></p>
+        <div id="alpaca-connect">
+          <h3>Connect Alpaca for real US prices</h3>
+          <ol>
+            <li>Sign in at <a href="https://app.alpaca.markets/" target="_blank" rel="noopener">app.alpaca.markets</a>.</li>
+            <li>Choose your <strong>paper</strong> account, which uses play money. Keys for a real-money account are refused.</li>
+            <li>Create API keys there and enter them here.</li>
+          </ol>
+          <label>Key <input id="alpaca-key" autocomplete="off" spellcheck="false" /></label>
+          <label>Secret <input id="alpaca-secret" type="password" autocomplete="off" /></label>
+          <p class="note">Free, no card needed. The keys are kept in your system’s password store and sent only to Alpaca.</p>
+        </div>
+        <p class="hint" id="alpaca-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="source-close">Close</button>
+          <button type="button" id="alpaca-disconnect">Disconnect and forget keys</button>
+          <button type="submit" id="alpaca-submit" class="primary">Connect</button>
+        </div>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -24,6 +24,15 @@ export interface Quote {
   previousClose: number;
 }
 
+/** Where prices come from. */
+export interface Source {
+  id: string;
+  label: string;
+  description: string;
+  starterSymbols: string[];
+  warning: string | null;
+}
+
 export type OverlayId = 'sma20' | 'sma50' | 'vwap';
 
 export interface LinePoint {
@@ -46,6 +55,8 @@ export interface ChartTail extends Record<OverlayId, number | null> {
 export interface MarketUpdate {
   quotes: Quote[];
   chart: ChartTail | null;
+  /** Why live prices are not arriving, or null if all is well. */
+  problem: string | null;
 }
 
 /** A point on the chart, stored as time and price so it survives zooming and timeframe changes. */

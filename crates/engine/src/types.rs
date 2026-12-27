@@ -34,13 +34,7 @@ pub enum Timeframe {
 }
 
 impl Timeframe {
-    pub const ALL: [Self; 5] = [
-        Self::FiveMinutes,
-        Self::FifteenMinutes,
-        Self::Hour,
-        Self::Day,
-        Self::Week,
-    ];
+    pub const ALL: [Self; 5] = [Self::FiveMinutes, Self::FifteenMinutes, Self::Hour, Self::Day, Self::Week];
 
     pub fn is_intraday(self) -> bool {
         !matches!(self, Self::Day | Self::Week)

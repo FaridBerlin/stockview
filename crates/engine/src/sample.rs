@@ -1,9 +1,12 @@
-use std::time::Instant;
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Instant,
+};
 
 use chrono::NaiveDate;
 
 use crate::{
-    Bar, Feed, FeedError, Quote, Stock, Timeframe, Trade,
+    Bar, Changes, Feed, FeedError, FeedInfo, Quote, Stock, Timeframe, Trade,
     chart::apply_trade,
     session::{SESSION_SECONDS, next_weekday, open_of},
 };
@@ -39,7 +42,9 @@ struct Series {
 }
 
 /// Simulated prices for trying the app without an account or a network connection.
-pub struct SampleFeed {
+pub struct SampleFeed(Mutex<Simulation>);
+
+struct Simulation {
     series: Vec<Series>,
     day: NaiveDate,
     /// Seconds of simulated trading since `day` opened.
@@ -63,24 +68,32 @@ impl SampleFeed {
                 let mut random = Random::new(symbol);
                 let bars = history(&mut random, &days, start, drift, swing);
                 let previous_close = bars.last().map_or(start, |b| b.close);
-                Series {
-                    symbol,
-                    name,
-                    swing,
-                    random,
-                    bars,
-                    previous_close,
-                }
+                Series { symbol, name, swing, random, bars, previous_close }
             })
             .collect();
-        Self {
-            series,
-            day,
-            elapsed: 0.0,
-            last_poll: Instant::now(),
+        Self(Mutex::new(Simulation { series, day, elapsed: 0.0, last_poll: Instant::now() }))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Simulation> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Series {
+    fn quote(&self) -> Quote {
+        Quote {
+            symbol: self.symbol.to_owned(),
+            price: self.bars.last().map_or(self.previous_close, |b| b.close),
+            previous_close: self.previous_close,
         }
     }
 
+    fn stock(&self) -> Stock {
+        Stock { symbol: self.symbol.to_owned(), name: self.name.to_owned() }
+    }
+}
+
+impl Simulation {
     fn find(&self, symbol: &str) -> Result<&Series, FeedError> {
         self.series
             .iter()
@@ -122,48 +135,52 @@ impl SampleFeed {
 }
 
 impl Feed for SampleFeed {
-    fn label(&self) -> &str {
-        "Sample data"
+    fn info(&self) -> FeedInfo {
+        FeedInfo {
+            id: "sample",
+            label: "Sample data",
+            description: "Invented companies and prices. Time runs ten times faster than in a real market.",
+            starter_symbols: &["NRDV", "HALO", "KEST", "BRUN", "TILT"],
+        }
     }
 
-    fn search(&self, query: &str) -> Vec<Stock> {
+    fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError> {
         let query = query.trim().to_lowercase();
-        self.series
-            .iter()
-            .filter(|s| {
-                s.symbol.to_lowercase().contains(&query) || s.name.to_lowercase().contains(&query)
-            })
-            .map(|s| Stock {
-                symbol: s.symbol.to_owned(),
-                name: s.name.to_owned(),
-            })
-            .collect()
+        let matches =
+            |s: &&Series| s.symbol.to_lowercase().contains(&query) || s.name.to_lowercase().contains(&query);
+        Ok(self.lock().series.iter().filter(matches).map(Series::stock).collect())
+    }
+
+    fn describe(&self, symbols: &[String]) -> Vec<Stock> {
+        let simulation = self.lock();
+        symbols.iter().filter_map(|s| simulation.find(s).ok()).map(Series::stock).collect()
     }
 
     fn history(&self, symbol: &str, timeframe: Timeframe) -> Result<Vec<Bar>, FeedError> {
-        let bars = &self.find(symbol)?.bars;
-        let from = if timeframe.is_intraday() {
-            bars.len().saturating_sub(INTRADAY_DAYS * BARS_PER_DAY)
-        } else {
-            0
-        };
+        let simulation = self.lock();
+        let bars = &simulation.find(symbol)?.bars;
+        let from =
+            if timeframe.is_intraday() { bars.len().saturating_sub(INTRADAY_DAYS * BARS_PER_DAY) } else { 0 };
         Ok(bars[from..].to_vec())
     }
 
-    fn quote(&self, symbol: &str) -> Result<Quote, FeedError> {
-        let s = self.find(symbol)?;
-        Ok(Quote {
-            symbol: symbol.to_owned(),
-            price: s.bars.last().map_or(s.previous_close, |b| b.close),
-            previous_close: s.previous_close,
-        })
+    fn quotes(&self, symbols: &[String]) -> Result<Vec<Quote>, FeedError> {
+        let simulation = self.lock();
+        Ok(symbols.iter().filter_map(|s| simulation.find(s).ok()).map(Series::quote).collect())
     }
 
-    fn poll(&mut self) -> Vec<(String, Trade)> {
+    /// Every sample stock is always simulated, so there is nothing to choose.
+    fn watch(&self, _symbols: &[String]) {}
+
+    fn poll(&self) -> Changes {
+        let mut simulation = self.lock();
         let now = Instant::now();
-        let seconds = (now - self.last_poll).as_secs_f64().min(1.0);
-        self.last_poll = now;
-        self.advance(seconds)
+        let seconds = (now - simulation.last_poll).as_secs_f64().min(1.0);
+        simulation.last_poll = now;
+        let trades = simulation.advance(seconds);
+        // At most one trade per stock happens in one step, so no quote is repeated.
+        let quotes = trades.iter().filter_map(|(s, _)| simulation.find(s).ok()).map(Series::quote).collect();
+        Changes { trades, quotes }
     }
 }
 
@@ -187,10 +204,7 @@ fn history(random: &mut Random, days: &[i64], start: f64, drift: f64, swing: f64
                 high: cents(from.max(price) * (1.0 + wick())),
                 low: cents(from.min(price) * (1.0 - wick())),
                 close: cents(price),
-                volume: (18000.0
-                    * activity
-                    * (0.5 + 1.8 * edge * edge)
-                    * (0.6 + random.next() * 0.8))
+                volume: (18000.0 * activity * (0.5 + 1.8 * edge * edge) * (0.6 + random.next() * 0.8))
                     .round(),
             });
         }
@@ -207,9 +221,10 @@ struct Random(u64);
 
 impl Random {
     fn new(seed: &str) -> Self {
-        Self(seed.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        }))
+        Self(
+            seed.bytes()
+                .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)),
+        )
     }
 
     /// A number from 0 up to, but not including, 1.
@@ -234,19 +249,24 @@ mod tests {
 
     const SUNDAY: i64 = 1_798_372_800; // 27 December 2026, 12:00 UTC
 
+    fn quote(feed: &SampleFeed, symbol: &str) -> Quote {
+        feed.quotes(&[symbol.to_owned()]).unwrap().remove(0)
+    }
+
     #[test]
     fn history_is_ordered_sensible_and_repeatable() {
         let feed = SampleFeed::new(SUNDAY);
-        let price = feed.quote("NRDV").unwrap().price;
+        let price = quote(&feed, "NRDV").price;
         for timeframe in Timeframe::ALL {
             let chart = Chart::new(timeframe, &feed.history("NRDV", timeframe).unwrap());
             let bars = chart.bars();
             assert!(bars.len() > 100);
             assert_eq!(bars.last().unwrap().close, price);
             assert!(bars.windows(2).all(|w| w[0].time < w[1].time));
-            assert!(bars.iter().all(|b| b.low > 0.0
-                && b.low <= b.open.min(b.close)
-                && b.high >= b.open.max(b.close)));
+            assert!(
+                bars.iter()
+                    .all(|b| b.low > 0.0 && b.low <= b.open.min(b.close) && b.high >= b.open.max(b.close))
+            );
         }
         let again = SampleFeed::new(SUNDAY);
         assert_eq!(
@@ -257,41 +277,39 @@ mod tests {
 
     #[test]
     fn live_trades_continue_on_the_next_weekday_and_move_the_quote() {
-        let mut feed = SampleFeed::new(SUNDAY);
+        let feed = SampleFeed::new(SUNDAY);
         let monday = open_of(NaiveDate::from_ymd_opt(2026, 12, 28).unwrap());
-        let close = feed.quote("NRDV").unwrap().price;
+        let close = quote(&feed, "NRDV").price;
         let mut last = None;
         for _ in 0..200 {
-            for (symbol, trade) in feed.advance(0.05) {
+            for (symbol, trade) in feed.lock().advance(0.05) {
                 assert!(trade.time >= monday && trade.time < monday + SESSION_SECONDS);
                 if symbol == "NRDV" {
                     last = Some(trade.price);
                 }
             }
         }
-        let quote = feed.quote("NRDV").unwrap();
+        let quote = quote(&feed, "NRDV");
         assert_eq!(Some(quote.price), last);
         assert_eq!(quote.previous_close, close);
     }
 
     #[test]
     fn starts_a_new_day_when_a_session_ends() {
-        let mut feed = SampleFeed::new(SUNDAY);
+        let feed = SampleFeed::new(SUNDAY);
         for _ in 0..(SESSION_SECONDS as f64 / SPEED) as usize + 1 {
-            feed.advance(1.0);
+            feed.lock().advance(1.0);
         }
-        assert_eq!(feed.day, NaiveDate::from_ymd_opt(2026, 12, 29).unwrap());
+        assert_eq!(feed.lock().day, NaiveDate::from_ymd_opt(2026, 12, 29).unwrap());
     }
 
     #[test]
     fn searches_by_symbol_and_name() {
         let feed = SampleFeed::new(SUNDAY);
-        assert_eq!(feed.search("volt")[0].symbol, "VOLT");
-        assert_eq!(feed.search("  shipping ")[0].symbol, "NRDV");
-        assert!(feed.search("zzz").is_empty());
-        assert_eq!(
-            feed.quote("NOPE"),
-            Err(FeedError::UnknownSymbol("NOPE".into()))
-        );
+        assert_eq!(feed.search("volt").unwrap()[0].symbol, "VOLT");
+        assert_eq!(feed.search("  shipping ").unwrap()[0].symbol, "NRDV");
+        assert!(feed.search("zzz").unwrap().is_empty());
+        assert!(feed.quotes(&["NOPE".into()]).unwrap().is_empty());
+        assert!(feed.history("NOPE", Timeframe::Day).is_err());
     }
 }

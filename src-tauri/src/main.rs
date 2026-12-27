@@ -1,22 +1,21 @@
 // Without this, Windows would open a console next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod keys;
 mod market;
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use stock_view_engine::SampleFeed;
-
 fn main() {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
     tauri::Builder::default()
-        .manage(market::Market::new(Box::new(SampleFeed::new(now))))
+        .plugin(tauri_plugin_opener::init())
+        .manage(market::Market::new(market::sample()))
         .invoke_handler(tauri::generate_handler![
-            market::feed_label,
+            market::start,
+            market::connect_alpaca,
+            market::disconnect_alpaca,
             market::search,
+            market::describe,
             market::quotes,
+            market::watch,
             market::open_chart,
             market::subscribe,
         ])

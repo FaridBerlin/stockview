@@ -4,10 +4,10 @@ import { StockChart } from './chart';
 import { DrawingTools, type Tool } from './drawing-tools';
 import { engine } from './engine';
 import { positionResult, totalResult, type Result } from './positions';
-import { storage } from './storage';
+import { savedFor } from './storage';
 import {
-  TIMEFRAMES, isIntraday, type MarketUpdate, type OverlayId, type Position, type Quote, type StockInfo,
-  type Timeframe,
+  TIMEFRAMES, isIntraday, type MarketUpdate, type OverlayId, type Position, type Quote, type Source,
+  type StockInfo, type Timeframe,
 } from './types';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -28,9 +28,11 @@ const signed = (n: number, digits = 2) =>
   `${n < 0 ? '−' : '+'}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 const direction = (n: number) => (n < 0 ? 'down' : 'up');
 
-let stocks = new Map<string, StockInfo>();
-let watchlist = storage.watchlist();
-let positions = storage.positions();
+const stocks = new Map<string, StockInfo>();
+let source: Source;
+let saved = savedFor('');
+let watchlist: string[] = [];
+let positions: Position[] = [];
 const quotes = new Map<string, Quote>();
 let symbol = '';
 let timeframe: Timeframe = '1D';
@@ -44,7 +46,7 @@ const chart = new StockChart($('chart'));
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 let drawingColors = { line: cssVar('--accent'), surface: cssVar('--surface') };
 const drawings = new DrawingTools($('chart'), chart, () => drawingColors, {
-  change: (list) => storage.saveDrawings(symbol, list),
+  change: (list) => saved.saveDrawings(symbol, list),
   state: () => renderTools(),
 });
 
@@ -55,8 +57,15 @@ function showMessage(text: string): void {
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** Tells the engine which stocks matter most, because the live stream has a limit. */
+function watchStocks(): void {
+  const symbols = [symbol, ...watchlist, ...positions.map((p) => p.symbol)].filter(Boolean);
+  void engine.watch([...new Set(symbols)]);
+}
+
 async function showStock(nextSymbol: string, nextTimeframe = timeframe): Promise<void> {
   const mine = ++request;
+  $('chart').classList.add('loading');
   try {
     const data = await engine.openChart(nextSymbol, nextTimeframe);
     if (mine !== request) return; // a newer choice was made while this one loaded
@@ -68,29 +77,40 @@ async function showStock(nextSymbol: string, nextTimeframe = timeframe): Promise
     const missed = early;
     early = [];
     missed.forEach(applyUpdate);
-    if (changed) drawings.load(storage.drawings(symbol));
+    if (changed) {
+      drawings.load(saved.drawings(symbol));
+      watchStocks();
+    }
     showMessage('');
     renderAll();
   } catch (error) {
     if (mine === request) showMessage(`Could not load ${nextSymbol}. ${describe(error)}`);
+  } finally {
+    if (mine === request) $('chart').classList.remove('loading');
   }
 }
 
 async function loadQuotes(symbols: string[]): Promise<void> {
   for (const quote of await engine.quotes(symbols)) quotes.set(quote.symbol, quote);
+  refreshFigures.forEach((refresh) => refresh());
+}
+
+async function loadNames(symbols: string[]): Promise<void> {
+  for (const stock of await engine.describe(symbols)) stocks.set(stock.symbol, stock);
 }
 
 function applyUpdate(update: MarketUpdate): void {
   for (const quote of update.quotes) quotes.set(quote.symbol, quote);
   if (!update.chart) return;
   if (update.chart.id === chartId) chart.update(update.chart);
-  else if (update.chart.id > chartId) early.push({ quotes: [], chart: update.chart });
+  else if (update.chart.id > chartId) early.push({ ...update, quotes: [] });
 }
 
 let framePending = false;
 
 /** Applies a price change now and refreshes the numbers once per screen frame at most. */
 function onUpdate(update: MarketUpdate): void {
+  setText($('status'), update.problem ? `Live prices are paused, reconnecting. ${update.problem}` : '');
   applyUpdate(update);
   if (framePending) return;
   framePending = true;
@@ -250,7 +270,8 @@ function renderWatchlist(): void {
       type: 'button', className: 'remove', title: `Remove ${s} from watchlist`, textContent: '×',
       onclick: () => {
         watchlist = watchlist.filter((x) => x !== s);
-        storage.saveWatchlist(watchlist);
+        saved.saveWatchlist(watchlist);
+        watchStocks();
         renderWatchlist();
       },
     });
@@ -262,29 +283,50 @@ function renderWatchlist(): void {
   refresh();
 }
 
+const searchBox = $<HTMLInputElement>('stock-search');
+let suggestTimer = 0;
+
+searchBox.addEventListener('input', () => {
+  clearTimeout(suggestTimer);
+  const query = searchBox.value.trim();
+  if (!query || query.includes(',')) return;
+  suggestTimer = window.setTimeout(async () => {
+    const matches = await engine.search(query).catch(() => []);
+    if (searchBox.value.trim() !== query) return;
+    $('stock-options').replaceChildren(
+      ...matches.map((s) => el('option', { value: s.symbol, textContent: s.name })));
+  }, 150);
+});
+
+/** Finds one stock by name or symbol. In a list, only exact symbols count, so nothing unexpected is added. */
+async function findStock(query: string, exact: boolean): Promise<StockInfo | undefined> {
+  const matches = await engine.search(query);
+  return matches.find((m) => m.symbol.toLowerCase() === query.toLowerCase()) ?? (exact ? undefined : matches[0]);
+}
+
 $('add-stock').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const input = $<HTMLInputElement>('stock-search');
-  const query = input.value.trim();
-  if (!query) return;
+  const queries = searchBox.value.split(',').map((q) => q.trim()).filter(Boolean);
+  if (!queries.length) return;
   try {
-    const matches = await engine.search(query);
-    const match = matches.find((m) => m.symbol.toLowerCase() === query.toLowerCase()) ?? matches[0];
-    if (!match) {
-      $('add-stock-error').textContent = `No stock matches “${query}”. Try a symbol such as ${[...stocks.keys()][0] ?? 'AAPL'}.`;
-      return;
+    const found = await Promise.all(queries.map((q) => findStock(q, queries.length > 1)));
+    const added = found.filter((s) => s !== undefined);
+    const missing = queries.filter((_, i) => !found[i]);
+    added.forEach((s) => stocks.set(s.symbol, s));
+    watchlist = [...new Set([...watchlist, ...added.map((s) => s.symbol)])];
+    saved.saveWatchlist(watchlist);
+    searchBox.value = missing.join(', ');
+    setText($('add-stock-error'), missing.length ? `No stock found for ${missing.join(', ')}. Only US stocks are available.` : '');
+    if (source.id === 'sample' && missing.length) {
+      setText($('add-stock-error'), `No sample stock matches ${missing.join(', ')}. Connect Alpaca at the top right for real ones.`);
     }
-    $('add-stock-error').textContent = '';
-    stocks.set(match.symbol, match);
-    if (!watchlist.includes(match.symbol)) {
-      watchlist = [...watchlist, match.symbol];
-      storage.saveWatchlist(watchlist);
-      await loadQuotes([match.symbol]);
-    }
-    input.value = '';
-    await showStock(match.symbol);
+    if (!added.length) return;
+    watchStocks();
+    renderWatchlist();
+    await loadQuotes(added.map((s) => s.symbol));
+    if (added.length === 1) await showStock(added[0]!.symbol);
   } catch (error) {
-    $('add-stock-error').textContent = `Search failed. ${describe(error)}`;
+    setText($('add-stock-error'), `Could not add this. ${describe(error)}`);
   }
 });
 
@@ -339,7 +381,8 @@ function renderPositions(): void {
 
 function savePositions(next: Position[]): void {
   positions = next;
-  storage.savePositions(positions);
+  saved.savePositions(positions);
+  watchStocks();
   renderPositions();
 }
 
@@ -351,9 +394,9 @@ $<HTMLFormElement>('add-position').addEventListener('submit', async (e) => {
   const buyPrice = Number(data.get('buyPrice'));
   if (!(shares > 0) || !(buyPrice > 0)) return;
   const position = { id: crypto.randomUUID(), symbol, shares, buyPrice };
-  if (!quotes.has(position.symbol)) await loadQuotes([position.symbol]);
   savePositions([...positions, position]);
   form.reset();
+  if (!quotes.has(position.symbol)) await loadQuotes([position.symbol]).catch(() => {});
 });
 
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
@@ -361,16 +404,97 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   chart.applyTheme();
 });
 
+/** Loads the lists that belong to a price source and shows its first stock. */
+async function useSource(next: Source): Promise<void> {
+  source = next;
+  saved = savedFor(source.id);
+  watchlist = saved.watchlist() ?? source.starterSymbols;
+  positions = saved.positions();
+  symbol = '';
+  quotes.clear();
+  setText($('status'), '');
+  setText($('add-stock-error'), '');
+  $('source').textContent = source.label;
+  $('source').title = 'Change the price source';
+  $('source').classList.toggle('is-sample', source.id === 'sample');
+
+  const listed = [...new Set([...watchlist, ...positions.map((p) => p.symbol)])];
+  await loadNames(listed);
+  renderWatchlist();
+  watchStocks();
+  const first = listed[0] ?? source.starterSymbols[0];
+  await Promise.all([
+    first ? showStock(first) : undefined,
+    loadQuotes(listed).catch((error) => showMessage(`Could not load prices. ${describe(error)}`)),
+  ]);
+  if (source.warning) showMessage(source.warning);
+}
+
+const dialog = $<HTMLDialogElement>('source-dialog');
+const keyBox = $<HTMLInputElement>('alpaca-key');
+const secretBox = $<HTMLInputElement>('alpaca-secret');
+
+$('source').addEventListener('click', () => {
+  const connected = source.id === 'alpaca';
+  setText($('source-description'), `Now in use: ${source.label}. ${source.description}`);
+  setText($('alpaca-error'), '');
+  $('alpaca-connect').hidden = connected;
+  $('alpaca-submit').hidden = connected;
+  $('alpaca-disconnect').hidden = !connected;
+  dialog.showModal();
+});
+
+$('source-close').addEventListener('click', () => dialog.close());
+dialog.addEventListener('close', () => {
+  keyBox.value = '';
+  secretBox.value = '';
+});
+
+/** Runs a change of price source with the dialog's buttons locked, and closes it if that worked. */
+async function changeSource(change: () => Promise<Source>): Promise<void> {
+  const buttons = [$<HTMLButtonElement>('alpaca-submit'), $<HTMLButtonElement>('alpaca-disconnect')];
+  buttons.forEach((b) => { b.disabled = true; });
+  setText($('alpaca-error'), '');
+  try {
+    const next = await change();
+    dialog.close();
+    await useSource(next);
+  } catch (error) {
+    setText($('alpaca-error'), describe(error));
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
+$('alpaca-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!keyBox.value.trim() || !secretBox.value.trim()) {
+    setText($('alpaca-error'), 'Enter both the key and the secret.');
+    return;
+  }
+  void changeSource(() => engine.connectAlpaca(keyBox.value, secretBox.value));
+});
+
+$('alpaca-disconnect').addEventListener('click', () => void changeSource(engine.disconnectAlpaca));
+
+/** The sample data, for when the saved connection does not work. Nothing pretends to be real. */
+const SAMPLE: Source = {
+  id: 'sample',
+  label: 'Sample data',
+  description: 'Invented companies and prices.',
+  starterSymbols: ['NRDV', 'HALO', 'KEST', 'BRUN', 'TILT'],
+  warning: null,
+};
+
 async function start(): Promise<void> {
-  $('source').textContent = await engine.feedLabel();
-  $('source').title = 'Invented companies and prices. Time runs ten times faster than in a real market.';
   renderTools();
-  const all = await engine.search('');
-  stocks = new Map(all.map((s) => [s.symbol, s]));
-  $('stock-options').replaceChildren(...all.map((s) => el('option', { value: s.symbol, textContent: s.name })));
-  await loadQuotes([...new Set([...watchlist, ...positions.map((p) => p.symbol)])]);
-  const first = watchlist[0] ?? all[0]?.symbol;
-  if (first) await showStock(first);
+  let first: Source;
+  try {
+    first = await engine.start();
+  } catch (error) {
+    first = { ...SAMPLE, warning: `Could not connect to Alpaca, so this is sample data. ${describe(error)} Restart the app to try again.` };
+  }
+  await useSource(first);
   await engine.subscribe(onUpdate);
 }
 

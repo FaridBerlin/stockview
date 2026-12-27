@@ -7,10 +7,7 @@ use std::{
 use stock_view_engine::{Chart, Feed, SampleFeed, Timeframe, Trade};
 
 fn main() {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock is after 1970")
-        .as_secs() as i64;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock is after 1970").as_secs() as i64;
     let started = Instant::now();
     let feed = SampleFeed::new(now);
     println!("Create sample history    {:>10.1?}", started.elapsed());
@@ -25,11 +22,7 @@ fn main() {
         let trades = 100_000;
         let started = Instant::now();
         for i in 0..trades {
-            chart.apply(&Trade {
-                time,
-                price: 100.0 + f64::from(i % 10),
-                size: 1.0,
-            });
+            chart.apply(&Trade { time, price: 100.0 + f64::from(i % 10), size: 1.0 });
             black_box(chart.tail());
         }
         println!(

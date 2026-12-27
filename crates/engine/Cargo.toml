@@ -2,6 +2,7 @@
 name = "stock-view-engine"
 description = "Market data, candles and indicators for Stock View. Knows nothing about any user interface."
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
@@ -12,4 +13,7 @@ workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = { version = "0.10", default-features = false }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+ureq = { version = "3", features = ["json"] }
