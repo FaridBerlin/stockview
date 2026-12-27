@@ -1,0 +1,192 @@
+import {
+  CandlestickSeries, HistogramSeries, LineSeries, LineStyle, TickMarkType, createChart,
+  type IChartApi, type ISeriesApi, type Logical, type Time, type UTCTimestamp,
+} from 'lightweight-charts';
+import { indexToTime, timeToIndex, type XY } from './geometry';
+import { formatDate, formatDateTime, formatDay, formatMonth, formatTime, formatYear } from './market-time';
+import {
+  isIntraday, type Bar, type ChartData, type ChartTail, type LinePoint, type OverlayId, type Point,
+  type Timeframe,
+} from './types';
+
+const cssColor = (name: string) =>
+  getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+const toLine = (points: LinePoint[]) =>
+  points.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }));
+
+const toCandle = ({ time, open, high, low, close }: Bar) =>
+  ({ time: time as UTCTimestamp, open, high, low, close });
+
+const toVolume = (b: Bar) => ({ time: b.time as UTCTimestamp, value: b.volume });
+
+/** Owns the price chart and converts between screen positions and prices/times. */
+export class StockChart {
+  readonly api: IChartApi;
+  readonly candles: ISeriesApi<'Candlestick'>;
+  private readonly volume: ISeriesApi<'Histogram'>;
+  private readonly overlays: Record<OverlayId, ISeriesApi<'Line'>>;
+  private bars: Bar[] = [];
+  private times: number[] = [];
+  private timeframe: Timeframe = '1D';
+
+  constructor(container: HTMLElement) {
+    this.api = createChart(container, {
+      autoSize: true,
+      crosshair: { mode: 0 },
+      timeScale: {
+        rightOffset: 8,
+        tickMarkFormatter: (time: Time, type: TickMarkType) => {
+          const t = time as number;
+          if (type === TickMarkType.Year) return formatYear(t);
+          if (type === TickMarkType.Month) return formatMonth(t);
+          if (type === TickMarkType.DayOfMonth) return formatDay(t);
+          return formatTime(t);
+        },
+      },
+      localization: {
+        timeFormatter: (time: Time) => this.formatBarTime(time as number),
+      },
+    });
+    this.candles = this.api.addSeries(CandlestickSeries, {});
+    const line = { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false } as const;
+    this.overlays = {
+      sma20: this.api.addSeries(LineSeries, line),
+      sma50: this.api.addSeries(LineSeries, line),
+      vwap: this.api.addSeries(LineSeries, { ...line, lineStyle: LineStyle.Dashed }),
+    };
+    this.volume = this.api.addSeries(
+      HistogramSeries,
+      { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false },
+      1,
+    );
+    this.api.panes()[0]?.setStretchFactor(5);
+    this.api.panes()[1]?.setStretchFactor(1);
+    this.applyTheme();
+  }
+
+  applyTheme(): void {
+    const surface = cssColor('--surface');
+    const up = cssColor('--up');
+    const down = cssColor('--down');
+    const grid = { color: cssColor('--grid') };
+    this.api.applyOptions({
+      layout: {
+        background: { color: surface },
+        textColor: cssColor('--ink-soft'),
+        fontFamily: getComputedStyle(document.body).fontFamily,
+        fontSize: 12,
+        panes: { separatorColor: cssColor('--line') },
+      },
+      grid: { vertLines: grid, horzLines: grid },
+      timeScale: { borderColor: cssColor('--line') },
+      rightPriceScale: { borderColor: cssColor('--line') },
+    });
+    // Rising candles are hollow, so direction does not depend on telling the colors apart.
+    this.candles.applyOptions({
+      upColor: surface, borderUpColor: up, wickUpColor: up,
+      downColor: down, borderDownColor: down, wickDownColor: down,
+      priceLineColor: cssColor('--ink-soft'),
+    });
+    this.overlays.sma20.applyOptions({ color: cssColor('--sma20') });
+    this.overlays.sma50.applyOptions({ color: cssColor('--sma50') });
+    this.overlays.vwap.applyOptions({ color: cssColor('--vwap') });
+    this.volume.applyOptions({ color: cssColor('--volume') });
+  }
+
+  setData({ bars, sma20, sma50, vwap }: ChartData, timeframe: Timeframe): void {
+    this.bars = bars;
+    this.times = bars.map((b) => b.time);
+    this.timeframe = timeframe;
+    this.api.applyOptions({ timeScale: { timeVisible: isIntraday(timeframe) } });
+    this.candles.setData(bars.map(toCandle));
+    this.volume.setData(bars.map(toVolume));
+    this.overlays.sma20.setData(toLine(sma20));
+    this.overlays.sma50.setData(toLine(sma50));
+    this.overlays.vwap.setData(toLine(vwap));
+    this.candles.priceScale().applyOptions({ autoScale: true });
+    this.api.timeScale().setVisibleLogicalRange({ from: bars.length - 130, to: bars.length + 8 });
+  }
+
+  /** Redraws only the newest bar, or adds one. */
+  update(tail: ChartTail): void {
+    const { bar } = tail;
+    const last = this.times.length - 1;
+    if (last >= 0 && bar.time < this.times[last]!) return;
+    if (bar.time === this.times[last]) {
+      this.bars[last] = bar;
+    } else {
+      this.bars.push(bar);
+      this.times.push(bar.time);
+    }
+    this.candles.update(toCandle(bar));
+    this.volume.update(toVolume(bar));
+    for (const id of ['sma20', 'sma50', 'vwap'] as const) {
+      const value = tail[id];
+      if (value !== null) this.overlays[id].update({ time: bar.time as UTCTimestamp, value });
+    }
+  }
+
+  showOverlay(id: OverlayId, visible: boolean): void {
+    this.overlays[id].applyOptions({ visible });
+  }
+
+  setPanning(enabled: boolean): void {
+    this.api.applyOptions({
+      handleScroll: { pressedMouseMove: enabled, horzTouchDrag: enabled, vertTouchDrag: enabled },
+    });
+  }
+
+  /** The bar under the crosshair, or the latest one, together with the bar before it. */
+  barAt(time: number | undefined): { bar: Bar; previous: Bar | undefined } | undefined {
+    const i = time === undefined ? this.bars.length - 1 : Math.round(timeToIndex(this.times, time));
+    const bar = this.bars[i];
+    return bar && { bar, previous: this.bars[i - 1] };
+  }
+
+  formatBarTime(time: number): string {
+    return isIntraday(this.timeframe) ? formatDateTime(time) : formatDate(time);
+  }
+
+  /** The price pane's size, leaving out the axes and the volume pane. */
+  plotSize(): { width: number; height: number } {
+    return { width: this.api.timeScale().width(), height: this.api.panes()[0]?.getHeight() ?? 0 };
+  }
+
+  toScreen(point: Point): XY | null {
+    const y = this.priceToY(point.price);
+    const index = timeToIndex(this.times, point.time);
+    // The library only converts whole bar positions, so blend the two neighbours.
+    const i = Math.floor(index);
+    const scale = this.api.timeScale();
+    const x0 = scale.logicalToCoordinate(i as Logical);
+    const x1 = scale.logicalToCoordinate((i + 1) as Logical);
+    if (y === null || x0 === null || x1 === null) return null;
+    return { x: x0 + (index - i) * (x1 - x0), y };
+  }
+
+  /** Converts a screen position to a point, snapped to the nearest bar. */
+  toPoint(at: XY): Point | null {
+    const index = this.api.timeScale().coordinateToLogical(at.x);
+    const price = this.candles.coordinateToPrice(at.y);
+    if (index === null || price === null) return null;
+    return { time: indexToTime(this.times, index), price: Math.round(price * 100) / 100 };
+  }
+
+  priceToY(price: number): number | null {
+    return this.candles.priceToCoordinate(price);
+  }
+
+  /** Moves a time sideways by a number of bars. */
+  shiftTime(time: number, bars: number): number {
+    return indexToTime(this.times, timeToIndex(this.times, time) + bars);
+  }
+
+  /** How many whole bars lie between two horizontal positions. */
+  barsBetween(fromX: number, toX: number): number {
+    const scale = this.api.timeScale();
+    const from = scale.coordinateToLogical(fromX);
+    const to = scale.coordinateToLogical(toX);
+    return from === null || to === null ? 0 : to - from;
+  }
+}

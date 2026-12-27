@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Stock View</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="bar">
+        <h1>Stock View</h1>
+        <div class="segmented" id="timeframes" role="group" aria-label="Timeframe"></div>
+        <div class="toggles" id="overlays" role="group" aria-label="Indicators"></div>
+        <p class="source" id="source"></p>
+      </header>
+
+      <div class="tools" id="tools" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical"></div>
+
+      <main class="chart-area">
+        <div class="legend">
+          <h2 id="stock-title"></h2>
+          <p id="readout"></p>
+        </div>
+        <div id="chart"></div>
+        <p class="message" id="message" role="alert" hidden></p>
+      </main>
+
+      <aside class="side">
+        <section aria-labelledby="watchlist-title">
+          <h2 id="watchlist-title">Watchlist</h2>
+          <ul id="watchlist" class="watchlist"></ul>
+          <form id="add-stock" class="add-stock">
+            <label for="stock-search">Add a stock</label>
+            <input id="stock-search" list="stock-options" placeholder="Symbol or name" autocomplete="off" />
+            <datalist id="stock-options"></datalist>
+            <button type="submit">Add</button>
+            <p class="hint" id="add-stock-error" role="alert"></p>
+          </form>
+        </section>
+        <section aria-labelledby="positions-title">
+          <h2 id="positions-title">Your positions</h2>
+          <div id="positions"></div>
+          <form id="add-position" class="add-position">
+            <label>Shares <input name="shares" type="number" min="0" step="any" required /></label>
+            <label>Price paid <input name="buyPrice" type="number" min="0" step="any" required /></label>
+            <button type="submit" id="add-position-button"></button>
+          </form>
+        </section>
+        <footer>
+          Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> Lightweight Charts™.
+          Times are New York time.
+        </footer>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

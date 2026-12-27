@@ -1,0 +1,15 @@
+[package]
+name = "stock-view-engine"
+description = "Market data, candles and indicators for Stock View. Knows nothing about any user interface."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = { version = "0.10", default-features = false }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
