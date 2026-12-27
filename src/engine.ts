@@ -1,5 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
-import type { ChartData, MarketUpdate, Quote, Source, StockInfo, Timeframe } from './types';
+import type { ChartData, FoundLevel, MarketUpdate, Quote, Source, StockInfo, Timeframe } from './types';
 
 /** The Rust engine's commands. They are defined in src-tauri/src/market.rs. */
 export const engine = {
@@ -12,6 +12,8 @@ export const engine = {
   quotes: (symbols: string[]) => invoke<Quote[]>('quotes', { symbols }),
   openChart: (symbol: string, timeframe: Timeframe) =>
     invoke<ChartData>('open_chart', { symbol, timeframe }),
+  /** Support and resistance for the chart that was opened last. */
+  findLevels: () => invoke<FoundLevel[]>('find_levels'),
   subscribe: (onUpdate: (update: MarketUpdate) => void) => {
     const updates = new Channel<MarketUpdate>();
     updates.onmessage = onUpdate;

@@ -1,12 +1,12 @@
 import '@fontsource-variable/public-sans';
 import './style.css';
 import { StockChart } from './chart';
-import { DrawingTools, type Tool } from './drawing-tools';
+import { DrawingTools, type Palette, type Tool } from './drawing-tools';
 import { engine } from './engine';
 import { positionResult, totalResult, type Result } from './positions';
 import { savedFor } from './storage';
 import {
-  TIMEFRAMES, isIntraday, type MarketUpdate, type OverlayId, type Position, type Quote, type Source,
+  DRAWING_COLORS, TIMEFRAMES, isIntraday, type MarketUpdate, type OverlayId, type Position, type Quote, type Source,
   type StockInfo, type Timeframe,
 } from './types';
 
@@ -44,8 +44,14 @@ let hoverTime: number | undefined;
 
 const chart = new StockChart($('chart'));
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-let drawingColors = { line: cssVar('--accent'), surface: cssVar('--surface') };
-const drawings = new DrawingTools($('chart'), chart, () => drawingColors, {
+const readPalette = (): Palette => ({
+  green: cssVar('--draw-green'),
+  red: cssVar('--draw-red'),
+  black: cssVar('--ink'),
+  surface: cssVar('--surface'),
+});
+let palette = readPalette();
+const drawings = new DrawingTools($('chart'), chart, () => palette, {
   change: (list) => saved.saveDrawings(symbol, list),
   state: () => renderTools(),
 });
@@ -179,46 +185,76 @@ chart.api.subscribeCrosshairMove((e) => {
   if (symbol) renderReadout(hoverTime);
 });
 
-const ICONS: Record<Tool | 'undo' | 'delete' | 'clear', string> = {
+const ICONS: Record<Tool | 'find' | 'undo' | 'delete' | 'clear', string> = {
   select: 'M5 3l12 8-6 1-3 6z',
   trend: 'M4 17L16 5M4 17m-1.8 0a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0M16 5m-1.8 0a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0',
-  level: 'M2 10h16M2 5h3M2 15h3',
+  level: 'M2 10h16',
   rect: 'M3 5h14v10H3z',
+  text: 'M4 6V4h12v2M10 4v12M8 16h4',
+  find: 'M2 4h16M2 16h16M3 13l4-6 4 5 3-5 3 4',
   undo: 'M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 10H9',
   delete: 'M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11',
   clear: 'M4 4l12 12M16 4L4 16',
 };
 
 function renderTools(): void {
-  const button = (icon: keyof typeof ICONS, label: string, action: () => void, state: { pressed?: boolean; disabled?: boolean }) => {
+  type State = { pressed?: boolean; disabled?: boolean };
+  const button = (icon: keyof typeof ICONS, name: string, hint: string, action: () => void, state: State = {}) => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 20 20');
     svg.setAttribute('aria-hidden', 'true');
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', ICONS[icon]);
     svg.append(path);
-    const b = el('button', { type: 'button', title: label, disabled: state.disabled ?? false, onclick: action }, svg);
-    b.setAttribute('aria-label', label);
+    const b = el('button', { type: 'button', title: hint, disabled: state.disabled ?? false, onclick: action }, svg, name);
+    b.dataset.tool = icon;
     if (state.pressed !== undefined) b.setAttribute('aria-pressed', String(state.pressed));
     return b;
   };
-  const tool = (id: Tool, label: string) =>
-    button(id, label, () => drawings.setTool(id), { pressed: drawings.activeTool === id });
-  const focused = document.activeElement?.closest('#tools') ? document.activeElement.getAttribute('aria-label') : null;
+  const tool = (id: Tool, name: string, hint: string) =>
+    button(id, name, hint, () => drawings.setTool(id), { pressed: drawings.activeTool === id });
+  const colors = el('div', { className: 'colors' }, ...DRAWING_COLORS.map((color) => {
+    const b = el('button', { type: 'button', title: `Draw in ${color}`, className: color, onclick: () => drawings.setColor(color) });
+    b.dataset.tool = color;
+    b.setAttribute('aria-label', `Draw in ${color}`);
+    b.setAttribute('aria-pressed', String(drawings.activeColor === color));
+    return b;
+  }));
+  colors.setAttribute('role', 'group');
+  colors.setAttribute('aria-label', 'Drawing color');
+
+  // Rebuilding the buttons would drop the keyboard focus, so it is put back.
+  const active = document.activeElement;
+  const focused = active instanceof HTMLElement && active.closest('#tools') ? active.dataset.tool : undefined;
   $('tools').replaceChildren(
-    tool('select', 'Select and move (V)'),
-    tool('trend', 'Trend line (T)'),
-    tool('level', 'Price level (L)'),
-    tool('rect', 'Rectangle (R)'),
+    tool('select', 'Select', 'Select and move (V)'),
+    tool('level', 'Level', 'Horizontal line at a price (L)'),
+    tool('trend', 'Line', 'Line between two points (T)'),
+    tool('rect', 'Box', 'Rectangle (R)'),
+    tool('text', 'Text', 'Write on the chart (N)'),
+    colors,
     el('hr'),
-    button('undo', 'Undo (Ctrl+Z)', () => drawings.undo(), { disabled: !drawings.canUndo }),
-    button('delete', 'Delete selected drawing (Delete)', () => drawings.removeSelected(), { disabled: !drawings.hasSelection }),
-    button('clear', 'Remove all drawings on this stock', () => drawings.clear(), { disabled: !drawings.count }),
+    button('find', 'Auto levels', 'Draw support and resistance where the price has turned around before', () => void findLevels()),
+    el('hr'),
+    button('undo', 'Undo', 'Undo (Ctrl+Z)', () => drawings.undo(), { disabled: !drawings.canUndo }),
+    button('delete', 'Delete', 'Delete the selected drawing (Delete)', () => drawings.removeSelected(), { disabled: !drawings.hasSelection }),
+    button('clear', 'Clear all', 'Remove all drawings on this stock', () => drawings.clear(), { disabled: !drawings.count }),
   );
-  if (focused) $('tools').querySelector<HTMLElement>(`[aria-label="${focused}"]`)?.focus();
+  if (focused) $('tools').querySelector<HTMLElement>(`[data-tool="${focused}"]`)?.focus();
 }
 
-const TOOL_KEYS: Record<string, Tool> = { v: 'select', t: 'trend', l: 'level', r: 'rect' };
+async function findLevels(): Promise<void> {
+  const shown = chartId;
+  try {
+    const levels = await engine.findLevels();
+    if (shown !== chartId) return; // another chart was opened meanwhile
+    drawings.showLevels(levels);
+  } catch (error) {
+    showMessage(`Could not find levels. ${describe(error)}`);
+  }
+}
+
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', t: 'trend', l: 'level', r: 'rect', n: 'text' };
 
 window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).closest?.('input, textarea, select')) return;
@@ -233,7 +269,10 @@ window.addEventListener('keydown', (e) => {
     drawings.setTool('select');
   } else {
     const tool = TOOL_KEYS[e.key.toLowerCase()];
-    if (tool) drawings.setTool(tool);
+    if (!tool) return;
+    // Otherwise the letter would also be typed into a text box that opens now.
+    e.preventDefault();
+    drawings.setTool(tool);
   }
 });
 
@@ -400,7 +439,7 @@ $<HTMLFormElement>('add-position').addEventListener('submit', async (e) => {
 });
 
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  drawingColors = { line: cssVar('--accent'), surface: cssVar('--surface') };
+  palette = readPalette();
   chart.applyTheme();
 });
 
@@ -429,6 +468,8 @@ async function useSource(next: Source): Promise<void> {
   ]);
   if (source.warning) showMessage(source.warning);
 }
+
+$('about').addEventListener('click', () => $<HTMLDialogElement>('about-dialog').showModal());
 
 const dialog = $<HTMLDialogElement>('source-dialog');
 const keyBox = $<HTMLInputElement>('alpaca-key');

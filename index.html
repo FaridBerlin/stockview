@@ -50,8 +50,8 @@
           </form>
         </section>
         <footer>
-          Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> Lightweight Charts™.
           Times are New York time. Prices may be delayed or wrong, so check them with your broker.
+          <button type="button" id="about">About Stock View</button>
         </footer>
       </aside>
     </div>
@@ -76,6 +76,23 @@
           <button type="button" id="alpaca-disconnect">Disconnect and forget keys</button>
           <button type="submit" id="alpaca-submit" class="primary">Connect</button>
         </div>
+      </form>
+    </dialog>
+    <dialog id="about-dialog" aria-labelledby="about-title">
+      <form method="dialog">
+        <h2 id="about-title">About Stock View</h2>
+        <p>A simple charting app for stocks. Free and open source under the MIT license.</p>
+        <h3>Auto levels</h3>
+        <p>
+          The app marks prices where the stock turned around before, using the newest 250 candles on the chart.
+          They describe the past and don’t predict what comes next. Nothing in this app is financial advice.
+        </p>
+        <h3>Charts</h3>
+        <p>
+          TradingView Lightweight Charts™. Copyright © TradingView, Inc.
+          <a href="https://www.tradingview.com/" target="_blank" rel="noopener">https://www.tradingview.com/</a>
+        </p>
+        <div class="actions"><button class="primary">Close</button></div>
       </form>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

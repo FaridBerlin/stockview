@@ -65,10 +65,33 @@ export interface Point {
   price: number;
 }
 
-export type Drawing =
-  | { id: string; kind: 'trend'; a: Point; b: Point }
-  | { id: string; kind: 'level'; price: number }
-  | { id: string; kind: 'rect'; a: Point; b: Point };
+export const DRAWING_COLORS = ['green', 'red', 'black'] as const;
+export type DrawingColor = (typeof DRAWING_COLORS)[number];
+
+export type Drawing = {
+  id: string;
+  /** Missing on drawings saved before colors could be chosen. They are shown in black. */
+  color?: DrawingColor;
+} & (
+  | { kind: 'trend'; a: Point; b: Point }
+  | { kind: 'rect'; a: Point; b: Point }
+  | { kind: 'text'; at: Point; text: string }
+  | {
+      kind: 'level';
+      price: number;
+      /** Shown above the line. */
+      note?: string;
+      /** Found by the app. Replaced the next time levels are searched, unless the user moves it. */
+      found?: boolean;
+    }
+);
+
+/** A price where the stock has turned around before. */
+export interface FoundLevel {
+  kind: 'support' | 'resistance';
+  price: number;
+  touches: number;
+}
 
 export interface Position {
   id: string;

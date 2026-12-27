@@ -11,7 +11,8 @@ use std::{
 
 use serde::Serialize;
 use stock_view_engine::{
-    Alpaca, AlpacaOptions, Chart, ChartTail, Credentials, Feed, FeedInfo, Quote, SampleFeed, Stock, Timeframe,
+    Alpaca, AlpacaOptions, Chart, ChartTail, Credentials, Feed, FeedInfo, Level, Quote, SampleFeed, Stock,
+    Timeframe,
 };
 use tauri::{State, ipc::Channel};
 
@@ -224,6 +225,13 @@ pub fn open_chart(
     timeframe: Timeframe,
 ) -> Result<ChartReply, String> {
     market.open(symbol, timeframe)
+}
+
+/// Support and resistance for the chart that is open now.
+#[tauri::command]
+pub fn find_levels(market: State<'_, Market>) -> Vec<Level> {
+    let inner = lock(&market.0);
+    inner.open.as_ref().map_or_else(Vec::new, |open| stock_view_engine::find_levels(open.chart.bars()))
 }
 
 /// Streams price changes until the window closes or subscribes again.

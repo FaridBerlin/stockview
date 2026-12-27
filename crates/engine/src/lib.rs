@@ -5,6 +5,7 @@
 mod alpaca;
 mod chart;
 mod feed;
+mod levels;
 mod sample;
 mod session;
 mod types;
@@ -12,5 +13,6 @@ mod types;
 pub use alpaca::{Alpaca, Credentials, Options as AlpacaOptions};
 pub use chart::{Chart, ChartTail, LinePoint};
 pub use feed::{Changes, Feed, FeedError, FeedInfo};
+pub use levels::{Level, LevelKind, find_levels};
 pub use sample::SampleFeed;
 pub use types::{Bar, Quote, Stock, Timeframe, Trade};

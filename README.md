@@ -8,7 +8,8 @@ The app starts with sample data: invented companies, with time running ten times
 
 - Candlestick charts with volume on 5m, 15m, 1h, 1D and 1W, updated live
 - 20-bar and 50-bar moving averages, and VWAP on intraday charts
-- Trend lines, price levels and rectangles that you can move, resize and undo, saved per stock
+- Lines, price levels, boxes and text in green, red or black, which you can move, change and undo, saved per stock
+- Auto levels: draws support and resistance where the price has turned around before, calculated on your computer
 - A watchlist, and your positions with profit and loss
 - Light and dark themes that follow your system
 
@@ -59,11 +60,12 @@ The first start takes a few minutes, because it compiles everything once.
 | `T` | Trend line |
 | `L` | Price level |
 | `R` | Rectangle |
+| `N` | Text |
 | `V` or `Esc` | Select and move |
 | `Delete` | Delete the selected drawing |
 | `Ctrl+Z` | Undo |
 
-Click twice to place a trend line or rectangle, or press and drag.
+Click twice to place a trend line or rectangle, or press and drag. Double-click a text to change it.
 
 ## How it is built
 

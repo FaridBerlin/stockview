@@ -33,6 +33,8 @@ export class StockChart {
   constructor(container: HTMLElement) {
     this.api = createChart(container, {
       autoSize: true,
+      // The license asks for a visible link to TradingView. It is in the About window instead.
+      layout: { attributionLogo: false },
       crosshair: { mode: 0 },
       timeScale: {
         rightOffset: 8,
@@ -67,8 +69,8 @@ export class StockChart {
 
   applyTheme(): void {
     const surface = cssColor('--surface');
-    const up = cssColor('--up');
-    const down = cssColor('--down');
+    const up = cssColor('--candle-up');
+    const down = cssColor('--candle-down');
     const grid = { color: cssColor('--grid') };
     this.api.applyOptions({
       layout: {
@@ -82,9 +84,8 @@ export class StockChart {
       timeScale: { borderColor: cssColor('--line') },
       rightPriceScale: { borderColor: cssColor('--line') },
     });
-    // Rising candles are hollow, so direction does not depend on telling the colors apart.
     this.candles.applyOptions({
-      upColor: surface, borderUpColor: up, wickUpColor: up,
+      upColor: up, borderUpColor: up, wickUpColor: up,
       downColor: down, borderDownColor: down, wickDownColor: down,
       priceLineColor: cssColor('--ink-soft'),
     });
