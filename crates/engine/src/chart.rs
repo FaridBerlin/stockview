@@ -52,11 +52,7 @@ impl VwapSession {
 
     fn including(mut self, bar: &Bar) -> f64 {
         self.add(bar);
-        if self.volume > 0.0 {
-            self.value / self.volume
-        } else {
-            typical_price(bar)
-        }
+        if self.volume > 0.0 { self.value / self.volume } else { typical_price(bar) }
     }
 }
 
@@ -80,10 +76,7 @@ impl Chart {
             for i in 0..chart.bars.len() {
                 chart.roll_session(i);
                 let bar = &chart.bars[i];
-                chart.vwap.push(LinePoint {
-                    time: bar.time,
-                    value: chart.session.including(bar),
-                });
+                chart.vwap.push(LinePoint { time: bar.time, value: chart.session.including(bar) });
             }
         }
         chart
@@ -107,24 +100,12 @@ impl Chart {
                 self.roll_session(last);
             }
             let bar = &self.bars[last];
-            set_last(
-                &mut self.vwap,
-                LinePoint {
-                    time: bar.time,
-                    value: self.session.including(bar),
-                },
-            );
+            set_last(&mut self.vwap, LinePoint { time: bar.time, value: self.session.including(bar) });
         }
         for (line, length) in [(&mut self.sma20, SHORT), (&mut self.sma50, LONG)] {
             if let Some(window) = self.bars.len().checked_sub(length) {
                 let sum: f64 = self.bars[window..].iter().map(|b| b.close).sum();
-                set_last(
-                    line,
-                    LinePoint {
-                        time: self.bars[last].time,
-                        value: sum / length as f64,
-                    },
-                );
+                set_last(line, LinePoint { time: self.bars[last].time, value: sum / length as f64 });
             }
         }
     }
@@ -177,10 +158,7 @@ fn aggregate(timeframe: Timeframe, source: &[Bar]) -> Vec<Bar> {
                 last.close = bar.close;
                 last.volume += bar.volume;
             }
-            _ => out.push(Bar {
-                time: start,
-                ..*bar
-            }),
+            _ => out.push(Bar { time: start, ..*bar }),
         }
     }
     out
@@ -206,14 +184,7 @@ pub(crate) fn apply_trade(bars: &mut Vec<Bar>, timeframe: Timeframe, trade: &Tra
         }
         _ => {
             let Trade { price, size, .. } = *trade;
-            bars.push(Bar {
-                time: start,
-                open: price,
-                high: price,
-                low: price,
-                close: price,
-                volume: size,
-            });
+            bars.push(Bar { time: start, open: price, high: price, low: price, close: price, volume: size });
             Applied::Started
         }
     }
@@ -230,80 +201,31 @@ mod tests {
     }
 
     fn flat(time: i64, price: f64, volume: f64) -> Bar {
-        Bar {
-            time,
-            open: price,
-            high: price,
-            low: price,
-            close: price,
-            volume,
-        }
+        Bar { time, open: price, high: price, low: price, close: price, volume }
     }
 
     #[test]
     fn merges_bars_into_a_longer_timeframe() {
         let t = open(21);
         let bars = [
-            Bar {
-                time: t,
-                open: 5.0,
-                high: 8.0,
-                low: 4.0,
-                close: 6.0,
-                volume: 10.0,
-            },
-            Bar {
-                time: t + 300,
-                open: 6.0,
-                high: 9.0,
-                low: 3.0,
-                close: 7.0,
-                volume: 20.0,
-            },
+            Bar { time: t, open: 5.0, high: 8.0, low: 4.0, close: 6.0, volume: 10.0 },
+            Bar { time: t + 300, open: 6.0, high: 9.0, low: 3.0, close: 7.0, volume: 20.0 },
         ];
         let chart = Chart::new(Timeframe::Day, &bars);
-        assert_eq!(
-            chart.bars(),
-            [Bar {
-                time: t,
-                open: 5.0,
-                high: 9.0,
-                low: 3.0,
-                close: 7.0,
-                volume: 30.0
-            }]
-        );
+        assert_eq!(chart.bars(), [Bar { time: t, open: 5.0, high: 9.0, low: 3.0, close: 7.0, volume: 30.0 }]);
     }
 
     #[test]
     fn averages_only_full_windows() {
-        let bars: Vec<_> = (0..21)
-            .map(|i| flat(i64::from(i), f64::from(i), 1.0))
-            .collect();
+        let bars: Vec<_> = (0..21).map(|i| flat(i64::from(i), f64::from(i), 1.0)).collect();
         let line = moving_average(&bars, 20);
-        assert_eq!(
-            line,
-            [
-                LinePoint {
-                    time: 19,
-                    value: 9.5
-                },
-                LinePoint {
-                    time: 20,
-                    value: 10.5
-                }
-            ]
-        );
+        assert_eq!(line, [LinePoint { time: 19, value: 9.5 }, LinePoint { time: 20, value: 10.5 }]);
         assert!(moving_average(&bars, 50).is_empty());
     }
 
     #[test]
     fn vwap_is_weighted_by_volume_and_restarts_each_day() {
-        let bars = [
-            flat(open(21), 10.0, 1.0),
-            flat(open(21) + 300, 20.0, 3.0),
-            flat(open(22), 50.0, 2.0),
-        ];
+        let bars = [flat(open(21), 10.0, 1.0), flat(open(21) + 300, 20.0, 3.0), flat(open(22), 50.0, 2.0)];
         let chart = Chart::new(Timeframe::FiveMinutes, &bars);
         let values: Vec<_> = chart.vwap.iter().map(|p| p.value).collect();
         assert_eq!(values, [10.0, 17.5, 50.0]);
@@ -342,16 +264,9 @@ mod tests {
     #[test]
     fn ignores_late_trades() {
         let t = open(21);
-        let mut chart = Chart::new(
-            Timeframe::FiveMinutes,
-            &[flat(t, 10.0, 1.0), flat(t + 300, 11.0, 1.0)],
-        );
+        let mut chart = Chart::new(Timeframe::FiveMinutes, &[flat(t, 10.0, 1.0), flat(t + 300, 11.0, 1.0)]);
         let before = chart.tail();
-        chart.apply(&Trade {
-            time: t + 10,
-            price: 99.0,
-            size: 5.0,
-        });
+        chart.apply(&Trade { time: t + 10, price: 99.0, size: 5.0 });
         assert_eq!(chart.tail(), before);
     }
 }

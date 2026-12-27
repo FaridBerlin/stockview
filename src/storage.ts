@@ -15,11 +15,12 @@ function write(key: string, value: unknown): void {
   localStorage.setItem(PREFIX + key, JSON.stringify(value));
 }
 
-export const storage = {
-  watchlist: () => read<string[]>('watchlist', ['NRDV', 'HALO', 'KEST', 'BRUN', 'TILT']),
-  saveWatchlist: (symbols: string[]) => write('watchlist', symbols),
-  positions: () => read<Position[]>('positions', []),
-  savePositions: (positions: Position[]) => write('positions', positions),
-  drawings: (symbol: string) => read<Drawing[]>(`drawings:${symbol}`, []),
-  saveDrawings: (symbol: string, drawings: Drawing[]) => write(`drawings:${symbol}`, drawings),
-};
+/** Everything the user saves, kept apart for each price source. */
+export const savedFor = (source: string) => ({
+  watchlist: () => read<string[] | null>(`${source}:watchlist`, null),
+  saveWatchlist: (symbols: string[]) => write(`${source}:watchlist`, symbols),
+  positions: () => read<Position[]>(`${source}:positions`, []),
+  savePositions: (positions: Position[]) => write(`${source}:positions`, positions),
+  drawings: (symbol: string) => read<Drawing[]>(`${source}:drawings:${symbol}`, []),
+  saveDrawings: (symbol: string, drawings: Drawing[]) => write(`${source}:drawings:${symbol}`, drawings),
+});

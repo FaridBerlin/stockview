@@ -18,11 +18,13 @@ pub fn date_of(time: i64) -> NaiveDate {
 pub fn open_of(date: NaiveDate) -> i64 {
     let local = date.and_hms_opt(9, 30, 0).expect("9:30 is a valid time");
     // Clocks change at 2:00 at night, so 9:30 always exists exactly once.
-    New_York
-        .from_local_datetime(&local)
-        .single()
-        .expect("9:30 is unambiguous")
-        .timestamp()
+    New_York.from_local_datetime(&local).single().expect("9:30 is unambiguous").timestamp()
+}
+
+/// Whether `time` falls in regular trading hours. Holidays are not taken into account.
+pub fn is_regular_hours(time: i64) -> bool {
+    let open = open_of(date_of(time));
+    (open..open + SESSION_SECONDS).contains(&time)
 }
 
 /// The next weekday after `date`. Holidays are not taken into account.
@@ -57,10 +59,7 @@ mod tests {
     use super::*;
 
     fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> i64 {
-        New_York
-            .with_ymd_and_hms(y, m, d, h, min, 0)
-            .unwrap()
-            .timestamp()
+        New_York.with_ymd_and_hms(y, m, d, h, min, 0).unwrap().timestamp()
     }
 
     #[test]
@@ -84,9 +83,6 @@ mod tests {
     #[test]
     fn skips_weekends() {
         let friday = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
-        assert_eq!(
-            next_weekday(friday),
-            NaiveDate::from_ymd_opt(2026, 12, 28).unwrap()
-        );
+        assert_eq!(next_weekday(friday), NaiveDate::from_ymd_opt(2026, 12, 28).unwrap());
     }
 }

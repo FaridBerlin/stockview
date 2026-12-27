@@ -1,24 +1,67 @@
+use serde::Serialize;
+
 use crate::{Bar, Quote, Stock, Timeframe, Trade};
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum FeedError {
     #[error("There is no stock with the symbol {0}.")]
     UnknownSymbol(String),
+    #[error("There are no prices for {0} in this period.")]
+    NoPrices(String),
+    #[error("Alpaca did not accept these keys. Check that they belong to your paper account.")]
+    KeysRejected,
+    #[error("Too many requests at once. Wait a minute, then try again.")]
+    RateLimited,
+    #[error("Could not reach {service}: {reason}")]
+    Unreachable { service: &'static str, reason: String },
+    #[error("{service} reported a problem: {reason}")]
+    Provider { service: &'static str, reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedInfo {
+    /// Separates the lists and drawings saved for each source.
+    pub id: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    /// The watchlist to begin with, until the user changes it.
+    pub starter_symbols: &'static [&'static str],
+}
+
+/// What happened since the last call to [`Feed::poll`].
+#[derive(Debug, Default, PartialEq)]
+pub struct Changes {
+    /// Oldest first, each with its symbol.
+    pub trades: Vec<(String, Trade)>,
+    pub quotes: Vec<Quote>,
 }
 
 /// Where prices come from. A new provider only has to implement this trait.
-pub trait Feed: Send {
-    /// Shown in the app so it is always clear where prices come from.
-    fn label(&self) -> &str;
+///
+/// `search`, `history` and `quotes` may wait for the network. The others return at once.
+pub trait Feed: Send + Sync {
+    fn info(&self) -> FeedInfo;
 
-    /// Stocks whose symbol or name contains `query`, ignoring case.
-    fn search(&self, query: &str) -> Vec<Stock>;
+    /// The best matches for a symbol or company name, ignoring case.
+    fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError>;
+
+    /// Names for the given symbols. Unknown symbols are left out.
+    fn describe(&self, symbols: &[String]) -> Vec<Stock>;
 
     /// Bars to build a chart from, in ascending time order. They may be finer than `timeframe`.
     fn history(&self, symbol: &str, timeframe: Timeframe) -> Result<Vec<Bar>, FeedError>;
 
-    fn quote(&self, symbol: &str) -> Result<Quote, FeedError>;
+    /// Unknown symbols are left out.
+    fn quotes(&self, symbols: &[String]) -> Result<Vec<Quote>, FeedError>;
 
-    /// Trades since the last call, oldest first, each with its symbol.
-    fn poll(&mut self) -> Vec<(String, Trade)>;
+    /// Chooses the stocks to report changes for, most important first.
+    fn watch(&self, symbols: &[String]);
+
+    fn poll(&self) -> Changes;
+
+    /// Why live prices are not arriving, or nothing if all is well.
+    fn problem(&self) -> Option<String> {
+        None
+    }
 }

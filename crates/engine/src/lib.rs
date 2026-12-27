@@ -2,13 +2,15 @@
 //! price feeds. It has no user interface code, so the Linux desktop app and a
 //! future Android app can both use it.
 
+mod alpaca;
 mod chart;
 mod feed;
 mod sample;
 mod session;
 mod types;
 
+pub use alpaca::{Alpaca, Credentials, Options as AlpacaOptions};
 pub use chart::{Chart, ChartTail, LinePoint};
-pub use feed::{Feed, FeedError};
+pub use feed::{Changes, Feed, FeedError, FeedInfo};
 pub use sample::SampleFeed;
 pub use types::{Bar, Quote, Stock, Timeframe, Trade};

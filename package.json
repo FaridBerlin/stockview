@@ -1,6 +1,6 @@
 {
   "name": "stock-view",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A simple, stocks-only charting app",
   "scripts": {
     "test": "vitest run && cargo test --workspace",
@@ -20,5 +20,6 @@
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
-  "type": "module"
+  "type": "module",
+  "license": "MIT"
 }
