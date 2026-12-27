@@ -4,7 +4,7 @@ import type {
 } from 'lightweight-charts';
 import type { StockChart } from './chart';
 import { distanceToRect, distanceToSegment, type XY } from './geometry';
-import type { Drawing, DrawingColor, FoundLevel, Point } from './types';
+import type { Drawing, DrawingColor, FoundLevel, FoundTrendLine, Point } from './types';
 
 export type Tool = 'select' | Drawing['kind'];
 type Part = 'a' | 'b' | 'body';
@@ -104,8 +104,24 @@ export class DrawingTools {
       note: `${kind === 'support' ? 'Support' : 'Resistance'}, ${touches > 1 ? `${touches} turns` : kind === 'support' ? 'lowest price' : 'highest price'}`,
       found: true,
     }));
+    this.replaceFound('level', added);
+  }
+
+  /** Draws trend lines found by the app, in place of those it found earlier. */
+  showTrendLines(lines: FoundTrendLine[]): void {
+    this.replaceFound('trend', lines.map((line): Drawing => ({
+      id: crypto.randomUUID(),
+      kind: 'trend',
+      a: { time: line.startTime, price: line.startPrice },
+      b: { time: line.endTime, price: line.endPrice },
+      color: line.kind === 'support' ? 'green' : 'red',
+      found: true,
+    })));
+  }
+
+  private replaceFound(kind: 'level' | 'trend', added: Drawing[]): void {
     this.setTool('select');
-    this.commit([...this.drawings.filter((d) => !(d.kind === 'level' && d.found)), ...added]);
+    this.commit([...this.drawings.filter((d) => !(d.kind === kind && d.found)), ...added]);
   }
 
   removeSelected(): void {
@@ -324,8 +340,8 @@ export class DrawingTools {
     let next: Drawing;
     if (original.kind === 'level') {
       // Moving a found level makes it the user's own.
-      const { note: _note, found: _found, ...own } = original;
-      next = { ...own, price: round(original.price + dPrice) };
+      const { note: _note, found: _found, ...level } = original;
+      next = { ...level, price: round(original.price + dPrice) };
     } else if (original.kind === 'text') {
       next = {
         ...original,
@@ -335,14 +351,14 @@ export class DrawingTools {
         },
       };
     } else if (part !== 'body') {
-      next = { ...original, [part]: target };
+      next = { ...own(original), [part]: target };
     } else {
       const bars = this.chart.barsBetween(from.x, at.x);
       const move = (p: Point): Point => ({
         time: this.chart.shiftTime(p.time, bars),
         price: round(p.price + dPrice),
       });
-      next = { ...original, a: move(original.a), b: move(original.b) };
+      next = { ...own(original), a: move(original.a), b: move(original.b) };
     }
     this.drawings = this.drawings.map((d) => (d.id === next.id ? next : d));
     this.repaint();
@@ -440,5 +456,8 @@ export class DrawingTools {
     ctx.restore();
   }
 }
+
+/** Changing a trend line that the app found makes it the user's own. */
+const own = (d: Extract<Drawing, { a: Point }>) => (d.kind === 'trend' ? { ...d, found: false } : d);
 
 const round = (n: number) => Math.round(n * 100) / 100;

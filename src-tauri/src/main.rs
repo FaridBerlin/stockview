@@ -18,6 +18,9 @@ fn main() {
             market::watch,
             market::open_chart,
             market::find_levels,
+            market::find_trend_lines,
+            market::methods,
+            market::apply_method,
             market::subscribe,
         ])
         .run(tauri::generate_context!())

@@ -94,6 +94,10 @@ impl Series {
 }
 
 impl Simulation {
+    fn now(&self) -> i64 {
+        open_of(self.day) + self.elapsed as i64
+    }
+
     fn find(&self, symbol: &str) -> Result<&Series, FeedError> {
         self.series
             .iter()
@@ -111,7 +115,7 @@ impl Simulation {
                 s.previous_close = s.bars.last().map_or(s.previous_close, |b| b.close);
             }
         }
-        let time = open_of(self.day) + self.elapsed as i64;
+        let time = self.now();
         let chance = (seconds * TRADES_PER_SECOND).min(1.0);
         // Scaled so that a full session of trades adds up to the stock's typical daily move.
         let trades_per_session = SESSION_SECONDS as f64 / SPEED * TRADES_PER_SECOND;
@@ -142,6 +146,10 @@ impl Feed for SampleFeed {
             description: "Invented companies and prices. Time runs ten times faster than in a real market.",
             starter_symbols: &["NRDV", "HALO", "KEST", "BRUN", "TILT"],
         }
+    }
+
+    fn now(&self) -> i64 {
+        self.lock().now()
     }
 
     fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError> {

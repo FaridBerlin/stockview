@@ -17,7 +17,10 @@
         <button type="button" class="source" id="source"></button>
       </header>
 
-      <div class="tools" id="tools" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical"></div>
+      <div class="left">
+        <div class="tools" id="tools" role="toolbar" aria-label="Drawing tools"></div>
+        <nav class="methods" id="methods" aria-label="Trading methods"></nav>
+      </div>
 
       <main class="chart-area">
         <div class="legend">
@@ -25,6 +28,7 @@
           <p id="readout"></p>
         </div>
         <div id="chart"></div>
+        <section class="method-panel" id="method-panel" aria-label="Trading method" hidden></section>
         <p class="message" id="message" role="alert" hidden></p>
       </main>
 

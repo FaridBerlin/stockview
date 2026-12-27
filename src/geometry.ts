@@ -58,3 +58,14 @@ export function distanceToRect(p: XY, a: XY, b: XY): number {
     distanceToSegment(p, b, d), distanceToSegment(p, d, a),
   );
 }
+
+/** Moves positions apart until neighbours are at least `gap` apart. They must be in ascending order. */
+export function spread(positions: number[], gap: number): number[] {
+  const placed: number[] = [];
+  for (const position of positions) {
+    placed.push(Math.max(position, (placed.at(-1) ?? -Infinity) + gap));
+  }
+  // Keeps the group centred on where it was, instead of pushing everything down.
+  const shift = placed.reduce((sum, p, i) => sum + p - positions[i]!, 0) / (placed.length || 1);
+  return placed.map((p) => p - shift);
+}

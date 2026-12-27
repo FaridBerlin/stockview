@@ -1,0 +1,198 @@
+import type { StockChart } from './chart';
+import { $, el } from './dom';
+import { engine } from './engine';
+import { direction, price, signed } from './format';
+import { MethodLayer, type MethodPalette } from './method-layer';
+import type { MethodInfo, MethodResult, Setup, Timeframe } from './types';
+
+/** How often finished candles are looked for when no new one starts, such as after the close. */
+const REFRESH_INTERVAL = 15_000;
+
+const GROUPS = [['day', 'Day trading'], ['swing', 'Week trading']] as const;
+
+const cssClass = { fast: 'sma20', slow: 'sma50', edge: 'edge' } as const;
+
+function outcomeText({ outcome, result }: Setup): string {
+  const size = `${signed(result, 1)} times the risk`;
+  switch (outcome) {
+    case 'open': return `Still open, ${size} at the last close.`;
+    case 'target': return `Reached the target, ${size}.`;
+    case 'stop': return `Stopped out, ${size}.`;
+    case 'rule': return `Closed by the exit rule, ${size}.`;
+    case 'dayEnd': return `Closed at the end of the day, ${size}.`;
+  }
+}
+
+/** The list of trading methods, and everything shown for the active one. */
+export class Methods {
+  private all: MethodInfo[] = [];
+  private current: MethodInfo | null = null;
+  private result: MethodResult | null = null;
+  /** The setup shown in detail, by its time. Null follows the newest one. */
+  private chosen: number | null = null;
+  private readonly layer: MethodLayer;
+
+  constructor(
+    private readonly chart: StockChart,
+    palette: () => MethodPalette,
+    private readonly on: {
+      /** The chart shown now, to ignore answers for one the user has left. */
+      chartId(): number;
+      timeframe(): Timeframe;
+      openTimeframe(timeframe: Timeframe): Promise<void>;
+      sourceId(): string;
+      change(): void;
+      error(reason: unknown): void;
+    },
+  ) {
+    this.layer = new MethodLayer(chart, palette);
+    window.setInterval(() => void this.refresh(), REFRESH_INTERVAL);
+  }
+
+  get active(): boolean { return this.current !== null; }
+
+  async load(): Promise<void> {
+    this.all = await engine.methods();
+    this.renderList();
+  }
+
+  /** Call after another chart was opened. Turns the method off if it does not work there. */
+  async chartChanged(): Promise<void> {
+    this.chosen = null;
+    this.result = null;
+    if (this.current && !this.current.timeframes.includes(this.on.timeframe())) this.current = null;
+    this.render();
+    await this.refresh();
+  }
+
+  /** Applies the method again, which picks up candles that have finished since. */
+  async refresh(): Promise<void> {
+    const method = this.current;
+    const chart = this.on.chartId();
+    if (!method) return;
+    try {
+      const result = await engine.applyMethod(chart, method.id);
+      if (method !== this.current || chart !== this.on.chartId()) return;
+      if (JSON.stringify(result) === JSON.stringify(this.result)) return;
+      this.result = result;
+      this.render();
+    } catch (error) {
+      this.on.error(error);
+    }
+  }
+
+  private async toggle(method: MethodInfo): Promise<void> {
+    this.current = this.current === method ? null : method;
+    const [usual] = method.timeframes;
+    if (this.current && usual && !method.timeframes.includes(this.on.timeframe())) {
+      await this.on.openTimeframe(usual);
+    } else {
+      await this.chartChanged();
+    }
+  }
+
+  private render(): void {
+    this.renderList();
+    this.renderPanel();
+    this.on.change();
+  }
+
+  private renderList(): void {
+    for (const button of $('methods').querySelectorAll<HTMLElement>('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.method === this.current?.id));
+    }
+    if ($('methods').childElementCount) return;
+    $('methods').replaceChildren(...GROUPS.flatMap(([style, title]) => [
+      el('h2', { textContent: title }),
+      ...this.all.filter((m) => m.style === style).map((m) => {
+        const button = el('button', { type: 'button', title: m.idea, textContent: m.name, onclick: () => void this.toggle(m) });
+        button.dataset.method = m.id;
+        button.setAttribute('aria-pressed', 'false');
+        return button;
+      }),
+    ]));
+  }
+
+  private renderPanel(): void {
+    const panel = $('method-panel');
+    const { current: method, result } = this;
+    panel.hidden = !method;
+    if (!method || !result) {
+      this.layer.show([], [], undefined);
+      panel.replaceChildren();
+      return;
+    }
+    const { setups } = result;
+    const found = setups.findIndex((s) => s.time === this.chosen);
+    const index = found < 0 ? setups.length - 1 : found;
+    const setup = setups[index];
+    this.layer.show(result.lines, setups, setup);
+
+    const close = el('button', { type: 'button', className: 'remove', title: 'Hide this method', textContent: '×', onclick: () => void this.toggle(method) });
+    close.setAttribute('aria-label', `Hide ${method.name}`);
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement && panel.contains(active) ? active.dataset.step : undefined;
+    panel.replaceChildren(
+      el('header', {},
+        el('h2', { textContent: method.name }),
+        ...result.lines.map((l) => el('span', {}, el('span', { className: `swatch ${cssClass[l.look]}` }), l.name)),
+        close),
+      el('section', {},
+        el('p', { textContent: method.idea }),
+        el('p', {}, el('b', { textContent: 'Enter: ' }), method.entry),
+        el('p', {}, el('b', { textContent: 'Leave: ' }), method.exit)),
+      setup ? this.setupSection(setup, index) : el('section', {},
+        el('h3', { textContent: 'No setup on this chart' }),
+        el('p', { textContent: 'The entry rule was not met in the prices shown here.' })),
+      this.historySection(method, result),
+    );
+    if (focused) panel.querySelector<HTMLElement>(`[data-step="${focused}"]`)?.focus();
+  }
+
+  private setupSection(setup: Setup, index: number): HTMLElement {
+    const setups = this.result!.setups;
+    const newest = index === setups.length - 1;
+    const step = (name: string, label: string, to: Setup | undefined) => {
+      const button = el('button', {
+        type: 'button', textContent: label, disabled: !to,
+        onclick: () => {
+          if (!to) return;
+          this.chosen = to === setups.at(-1) ? null : to.time;
+          this.renderPanel();
+          this.chart.reveal(to.time, to.until);
+        },
+      });
+      button.dataset.step = name;
+      return button;
+    };
+    const level = (name: string, value: string) => el('div', {}, el('dt', { textContent: name }), el('dd', { textContent: value }));
+    const heading = `${setup.side === 'buy' ? 'Buy' : 'Short'}, ${this.chart.formatBarTime(setup.time)}`;
+    return el('section', {},
+      el('h3', { textContent: `${newest ? 'Newest setup' : 'Earlier setup'}: ${heading}` }),
+      el('dl', {},
+        level('Entry', price.format(setup.entry)),
+        level('Stop', price.format(setup.stop)),
+        level('Target', setup.target === null ? 'By rule' : price.format(setup.target))),
+      el('p', { textContent: outcomeText(setup), className: direction(setup.result) }),
+      el('div', { className: 'steps' },
+        step('older', 'Older', setups[index - 1]), step('newer', 'Newer', setups[index + 1]), step('show', 'Show on chart', setup)));
+  }
+
+  private historySection(method: MethodInfo, { summary, since }: MethodResult): HTMLElement {
+    const { closed, won, average } = summary;
+    const section = el('section', {}, el('h3', { textContent: 'On this chart so far' }));
+    if (closed && since !== null) {
+      const setups = closed === 1 ? '1 closed setup' : `${closed} closed setups`;
+      section.append(el('p', {
+        textContent: `${setups} since ${this.chart.formatBarTime(since)}, ${won} with a profit. On average ${signed(average)} times the risk each, before costs. The risk is the distance from entry to stop.`,
+      }));
+    }
+    if (this.on.sourceId() === 'sample') {
+      section.append(el('p', { textContent: 'These prices are invented, so the result says nothing about real stocks.' }));
+    } else if (method.usesVolume) {
+      section.append(el('p', { textContent: 'Live volume comes from one exchange only, so signals from the last 15 minutes are less reliable.' }));
+    }
+    section.append(el('p', { className: 'soft', textContent: 'These are fixed rules on past prices, not advice. No orders are placed.' }));
+    return section;
+  }
+}
