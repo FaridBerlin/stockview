@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { distanceToRect, distanceToSegment, indexToTime, spread, timeToIndex } from '../src/geometry';
+import { besideBox, distanceToRect, distanceToSegment, indexToTime, spread, timeToIndex } from '../src/geometry';
 import { totalResult } from '../src/positions';
 import { candlesFor, rangeFor } from '../src/ranges';
 import type { Timeframe } from '../src/types';
@@ -27,6 +27,14 @@ describe('labels', () => {
     expect(spread([10, 100], 16)).toEqual([10, 100]);
     expect(spread([10, 10], 16)).toEqual([2, 18]);
     expect(spread([], 16)).toEqual([]);
+  });
+
+  it('stay inside the chart beside a setup', () => {
+    expect(besideBox(100, 200, 70, 500)).toBe(206);
+    expect(besideBox(300, 480, 70, 500)).toBe(224);
+    // It started before the left edge and reaches the right one, or ended just before the left edge.
+    expect(besideBox(-300, 480, 70, 500)).toBe(6);
+    expect(besideBox(-300, -10, 70, 500)).toBe(6);
   });
 });
 
