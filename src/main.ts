@@ -1,5 +1,6 @@
 import '@fontsource-variable/public-sans';
 import './style.css';
+import { commandRunner, createCommands } from './assistant';
 import { StockChart } from './chart';
 import { $, el, setText } from './dom';
 import { DrawingTools, type Palette, type Tool } from './drawing-tools';
@@ -75,12 +76,15 @@ function watchStocks(): void {
   void engine.watch([...new Set(symbols)]);
 }
 
-async function showStock(nextSymbol: string, nextTimeframe = timeframe): Promise<void> {
+const REPLACED = 'Another chart was opened at the same time.';
+
+/** Opens a chart and waits until it is shown. Problems are shown to the user and returned. */
+async function showStock(nextSymbol: string, nextTimeframe = timeframe): Promise<string | null> {
   const mine = ++request;
   $('chart').classList.add('loading');
   try {
     const data = await engine.openChart(nextSymbol, nextTimeframe);
-    if (mine !== request) return; // a newer choice was made while this one loaded
+    if (mine !== request) return REPLACED;
     const changed = nextSymbol !== symbol;
     symbol = nextSymbol;
     timeframe = nextTimeframe;
@@ -95,9 +99,13 @@ async function showStock(nextSymbol: string, nextTimeframe = timeframe): Promise
     }
     showMessage('');
     renderAll();
-    void methods.chartChanged();
+    await methods.chartChanged();
+    return mine === request ? null : REPLACED;
   } catch (error) {
-    if (mine === request) showMessage(`Could not load ${nextSymbol}. ${describe(error)}`);
+    if (mine !== request) return REPLACED;
+    const problem = `Could not load ${nextSymbol}. ${describe(error)}`;
+    showMessage(problem);
+    return problem;
   } finally {
     if (mine === request) $('chart').classList.remove('loading');
   }
@@ -548,6 +556,24 @@ const SAMPLE: Source = {
   warning: null,
 };
 
+/** Lets an assistant work with the app. So far only development builds pass on commands. */
+const runCommand = () => commandRunner(createCommands({
+  chart, drawings, methods,
+  state: () => ({
+    symbol, timeframe, chartId, watchlist, name: stocks.get(symbol)?.name ?? '', source: source.label,
+  }),
+  quote: (s) => quotes.get(s),
+  open: async (nextSymbol, nextTimeframe) => {
+    if (!stocks.has(nextSymbol)) await loadNames([nextSymbol]);
+    const problem = await showStock(nextSymbol, nextTimeframe);
+    if (problem) throw new Error(problem);
+  },
+  addToWatchlist: async (stock) => {
+    await addStocks([stock]);
+    if (symbol !== stock.symbol) throw new Error(`${stock.symbol} is on the watchlist, but its chart could not be opened.`);
+  },
+}));
+
 async function start(): Promise<void> {
   renderTools();
   await methods.load();
@@ -559,6 +585,7 @@ async function start(): Promise<void> {
   }
   await useSource(first);
   await engine.subscribe(onUpdate);
+  await engine.serveCommands(runCommand());
 }
 
 start().catch((error) => showMessage(`Stock View could not start. ${describe(error)}`));

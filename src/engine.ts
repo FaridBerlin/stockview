@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  ChartData, FoundLevel, FoundTrendLine, MarketUpdate, MethodInfo, MethodResult, Quote, Source, StockInfo, Timeframe,
+  ChartData, FoundLevel, FoundTrendLine, MarketUpdate, Measure, MethodInfo, MethodResult, Quote, Source, StockInfo, Timeframe,
 } from './types';
 
 /** The Rust engine's commands. They are defined in src-tauri/src/market.rs. */
@@ -14,12 +14,22 @@ export const engine = {
   quotes: (symbols: string[]) => invoke<Quote[]>('quotes', { symbols }),
   openChart: (symbol: string, timeframe: Timeframe) =>
     invoke<ChartData>('open_chart', { symbol, timeframe }),
-  // The next three work on the open chart, and return nothing if `chart` is no longer that one.
+  // The next four work on the open chart, and return nothing if `chart` is no longer that one.
   findLevels: (chart: number) => invoke<FoundLevel[] | null>('find_levels', { chart }),
   findTrendLines: (chart: number) => invoke<FoundTrendLine[] | null>('find_trend_lines', { chart }),
   applyMethod: (chart: number, method: string) =>
     invoke<MethodResult | null>('apply_method', { chart, method }),
+  measure: (chart: number, from: number, to: number) =>
+    invoke<Measure | null>('measure', { chart, from, to }),
   methods: () => invoke<MethodInfo[]>('methods'),
+  /** Runs commands that other programs on this computer send to a development build. */
+  serveCommands: (run: (request: unknown) => Promise<unknown>) => {
+    const requests = new Channel<{ id: number; request: unknown }>();
+    requests.onmessage = ({ id, request }) => {
+      void run(request).then((answer) => invoke<void>('answer_command', { id, answer }));
+    };
+    return invoke<void>('serve_commands', { requests });
+  },
   subscribe: (onUpdate: (update: MarketUpdate) => void) => {
     const updates = new Channel<MarketUpdate>();
     updates.onmessage = onUpdate;

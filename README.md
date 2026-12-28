@@ -90,6 +90,20 @@ This shows how rules would have worked on past prices. It does not predict anyth
 
 Click twice to place a sloped line or rectangle, or press and drag. Double-click a text to change it.
 
+## Commands for an assistant
+
+The app has commands to search and open stocks, change the timeframe, show a trading method, measure a period, and draw or remove lines and text. They are meant for an AI assistant, which is planned. The app does the calculations. No command can place orders, or read your Alpaca keys or positions.
+
+While the app runs with `npm run dev`, other programs of yours on the same computer can use them:
+
+```bash
+npm run -s command
+npm run -s command -- open_stock '{"symbol":"HALO"}'
+npm run -s command -- mark_high_and_low '{"from":"2026-12-01"}'
+```
+
+The first line lists all commands. They go through a private socket that only your user account can open, not through the network. Installed versions do not listen at all.
+
 ## How it is built
 
 | Folder | Contents |

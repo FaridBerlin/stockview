@@ -11,7 +11,7 @@ use std::{
 
 use serde::Serialize;
 use stock_view_engine::{
-    Alpaca, AlpacaOptions, Chart, ChartTail, Credentials, Feed, FeedInfo, Level, Method, MethodInfo,
+    Alpaca, AlpacaOptions, Chart, ChartTail, Credentials, Feed, FeedInfo, Level, Measure, Method, MethodInfo,
     MethodResult, Quote, SampleFeed, Stock, Timeframe, TrendLine,
 };
 use tauri::{State, ipc::Channel};
@@ -245,6 +245,12 @@ pub fn find_levels(market: State<'_, Market>, chart: u64) -> Option<Vec<Level>> 
 #[tauri::command]
 pub fn find_trend_lines(market: State<'_, Market>, chart: u64) -> Option<Vec<TrendLine>> {
     market.with_chart(chart, |chart, _| stock_view_engine::find_trend_lines(chart.bars()))
+}
+
+/// What the price did between two times. Also nothing if there are no bars between them.
+#[tauri::command]
+pub fn measure(market: State<'_, Market>, chart: u64, from: i64, to: i64) -> Option<Measure> {
+    market.with_chart(chart, |chart, _| stock_view_engine::measure(chart.bars(), from, to))?
 }
 
 /// The trading methods that can be shown on a chart.
