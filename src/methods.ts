@@ -30,6 +30,8 @@ export class Methods {
   private result: MethodResult | null = null;
   /** The setup shown in detail, by its time. Null follows the newest one. */
   private chosen: number | null = null;
+  /** Lines the user switched off, as method and name. */
+  private readonly hidden = new Set<string>();
   private readonly layer: MethodLayer;
 
   constructor(
@@ -39,8 +41,11 @@ export class Methods {
       /** The chart shown now, to ignore answers for one the user has left. */
       chartId(): number;
       timeframe(): Timeframe;
-      openTimeframe(timeframe: Timeframe): Promise<unknown>;
+      /** Opens another chart if the active method needs one, and then calls `chartChanged`. */
+      fitChart(): Promise<void>;
       sourceId(): string;
+      /** A method does not work on the chart that was opened. */
+      turnedOff(method: MethodInfo): void;
       change(): void;
       error(reason: unknown): void;
     },
@@ -49,7 +54,7 @@ export class Methods {
     window.setInterval(() => void this.refresh(), REFRESH_INTERVAL);
   }
 
-  get active(): boolean { return this.current !== null; }
+  get active(): MethodInfo | null { return this.current; }
 
   get currentId(): string | null { return this.current?.id ?? null; }
   get ids(): string[] { return this.all.map((m) => m.id); }
@@ -76,8 +81,10 @@ export class Methods {
   async chartChanged(): Promise<void> {
     this.chosen = null;
     this.result = null;
-    if (this.current && !this.current.timeframes.includes(this.on.timeframe())) this.current = null;
+    const unsuitable = this.current?.timeframes.includes(this.on.timeframe()) === false ? this.current : null;
+    if (unsuitable) this.current = null;
     this.render();
+    if (unsuitable) this.on.turnedOff(unsuitable);
     await this.refresh();
   }
 
@@ -99,12 +106,7 @@ export class Methods {
 
   private async toggle(method: MethodInfo): Promise<void> {
     this.current = this.current === method ? null : method;
-    const [usual] = method.timeframes;
-    if (this.current && usual && !method.timeframes.includes(this.on.timeframe())) {
-      await this.on.openTimeframe(usual);
-    } else {
-      await this.chartChanged();
-    }
+    await this.on.fitChart();
   }
 
   private render(): void {
@@ -142,7 +144,8 @@ export class Methods {
     const found = setups.findIndex((s) => s.time === this.chosen);
     const index = found < 0 ? setups.length - 1 : found;
     const setup = setups[index];
-    this.layer.show(result.lines, setups, setup);
+    const isHidden = (name: string) => this.hidden.has(`${method.id} ${name}`);
+    this.layer.show(result.lines.filter((l) => !isHidden(l.name)), setups, setup);
 
     const close = el('button', { type: 'button', className: 'remove', title: 'Hide this method', textContent: '×', onclick: () => void this.toggle(method) });
     close.setAttribute('aria-label', `Hide ${method.name}`);
@@ -151,7 +154,18 @@ export class Methods {
     panel.replaceChildren(
       el('header', {},
         el('h2', { textContent: method.name }),
-        ...result.lines.map((l) => el('span', {}, el('span', { className: `swatch ${cssClass[l.look]}` }), l.name)),
+        ...result.lines.map((l) => {
+          const box = el('input', {
+            type: 'checkbox', checked: !isHidden(l.name),
+            onchange: () => {
+              if (box.checked) this.hidden.delete(`${method.id} ${l.name}`);
+              else this.hidden.add(`${method.id} ${l.name}`);
+              this.renderPanel();
+            },
+          });
+          box.dataset.step = l.name;
+          return el('label', { title: 'Show this line' }, box, el('span', { className: `swatch ${cssClass[l.look]}` }), l.name);
+        }),
         close),
       el('section', {},
         el('p', { textContent: method.idea }),
@@ -162,7 +176,7 @@ export class Methods {
         el('p', { textContent: 'The entry rule was not met in the prices shown here.' })),
       this.historySection(method, result),
     );
-    if (focused) panel.querySelector<HTMLElement>(`[data-step="${focused}"]`)?.focus();
+    if (focused) panel.querySelector<HTMLElement>(`[data-step="${CSS.escape(focused)}"]`)?.focus();
   }
 
   private setupSection(setup: Setup, index: number): HTMLElement {

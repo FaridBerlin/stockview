@@ -15,6 +15,7 @@ use crate::{
 const BAR_SECONDS: i64 = 300;
 const BARS_PER_DAY: usize = (FULL_SESSION / BAR_SECONDS) as usize;
 const INTRADAY_DAYS: usize = 60;
+const MINUTE_DAYS: usize = 5;
 const TRADES_PER_SECOND: f64 = 5.0;
 /// Simulated time runs faster than real time, so new candles appear while you watch.
 const SPEED: f64 = 10.0;
@@ -166,6 +167,11 @@ impl Feed for SampleFeed {
     fn history(&self, symbol: &str, timeframe: Timeframe) -> Result<Vec<Bar>, FeedError> {
         let simulation = self.lock();
         let bars = &simulation.find(symbol)?.bars;
+        if timeframe == Timeframe::OneMinute {
+            let from = bars.len().saturating_sub(MINUTE_DAYS * BARS_PER_DAY);
+            let now = simulation.now();
+            return Ok(bars[from..].iter().flat_map(|bar| minutes(bar, now)).collect());
+        }
         let from =
             if timeframe.is_intraday() { bars.len().saturating_sub(INTRADAY_DAYS * BARS_PER_DAY) } else { 0 };
         Ok(bars[from..].to_vec())
@@ -219,6 +225,32 @@ fn history(random: &mut Random, days: &[NaiveDate], start: f64, drift: f64, swin
         }
     }
     bars
+}
+
+/// Splits a five-minute bar into one bar for each minute up to `now`. The price runs from the open
+/// to one extreme, to the other, and to the close.
+fn minutes(bar: &Bar, now: i64) -> Vec<Bar> {
+    let count = ((now - bar.time) / 60 + 1).clamp(1, 5) as usize;
+    let (first, second) = if bar.close >= bar.open { (bar.low, bar.high) } else { (bar.high, bar.low) };
+    let corners = [bar.open, first, second, bar.close];
+    let price_at = |i: usize| {
+        let along = 3.0 * i as f64 / count as f64;
+        let corner = (along as usize).min(2);
+        corners[corner] + (corners[corner + 1] - corners[corner]) * (along - corner as f64)
+    };
+    (0..count)
+        .map(|i| {
+            let (open, close) = (cents(price_at(i)), cents(price_at(i + 1)));
+            Bar {
+                time: bar.time + i as i64 * 60,
+                open,
+                high: open.max(close),
+                low: open.min(close),
+                close,
+                volume: (bar.volume / count as f64).round(),
+            }
+        })
+        .collect()
 }
 
 fn cents(price: f64) -> f64 {
@@ -310,6 +342,16 @@ mod tests {
             feed.lock().advance(1.0);
         }
         assert_eq!(feed.lock().day, NaiveDate::from_ymd_opt(2026, 12, 29).unwrap());
+    }
+
+    #[test]
+    fn minutes_add_up_to_the_same_day_and_never_run_ahead() {
+        let bar = Bar { time: 0, open: 10.0, high: 13.0, low: 9.0, close: 12.0, volume: 100.0 };
+        let all = minutes(&bar, 10_000);
+        assert_eq!((all.len(), all[0].open, all[4].close, all[4].time), (5, 10.0, 12.0, 240));
+        assert!(all.iter().all(|m| m.low >= bar.low && m.high <= bar.high));
+        let started = minutes(&bar, 70);
+        assert_eq!((started.len(), started[1].close, started[1].time), (2, 12.0, 60));
     }
 
     #[test]

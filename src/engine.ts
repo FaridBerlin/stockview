@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
-  ChartData, FoundLevel, FoundTrendLine, MarketUpdate, Measure, MethodInfo, MethodResult, Quote, Source, StockInfo, Timeframe,
+  ChartData, FoundLevel, FoundTrendLine, MarketUpdate, Measure, MethodInfo, MethodResult, Quote, Range, Source, StockInfo, Timeframe,
 } from './types';
 
 /** The Rust engine's commands. They are defined in src-tauri/src/market.rs. */
@@ -12,8 +12,8 @@ export const engine = {
   describe: (symbols: string[]) => invoke<StockInfo[]>('describe', { symbols }),
   watch: (symbols: string[]) => invoke<void>('watch', { symbols }),
   quotes: (symbols: string[]) => invoke<Quote[]>('quotes', { symbols }),
-  openChart: (symbol: string, timeframe: Timeframe) =>
-    invoke<ChartData>('open_chart', { symbol, timeframe }),
+  openChart: (symbol: string, timeframe: Timeframe, range: Range) =>
+    invoke<ChartData>('open_chart', { symbol, timeframe, range }),
   // The next four work on the open chart, and return nothing if `chart` is no longer that one.
   findLevels: (chart: number) => invoke<FoundLevel[] | null>('find_levels', { chart }),
   findTrendLines: (chart: number) => invoke<FoundTrendLine[] | null>('find_trend_lines', { chart }),

@@ -186,14 +186,16 @@ impl Shared {
     }
 
     /// Regular-hours bars from `start` until now, complete except for the last few minutes.
+    /// The last ones are made of at most five minutes each.
     fn intraday(&self, symbol: &str, step: &str, start: i64) -> Result<Vec<Bar>, FeedError> {
         let now = (self.clock)();
         // On a quarter hour, so that no bar mixes the two sources.
         let split = (now - DELAY).div_euclid(900) * 900;
         let one = [symbol.to_owned()];
+        let fine = if step == "1Min" { step } else { "5Min" };
         let mut bars = Vec::new();
         for (step, from, to, source) in
-            [(step, start, split - 1, Source::AllExchanges), ("5Min", split, now, Source::Iex)]
+            [(step, start, split - 1, Source::AllExchanges), (fine, split, now, Source::Iex)]
         {
             let mut part = self.rest.bars(&one, step, from, to, source)?;
             bars.append(&mut part.remove(symbol).unwrap_or_default());
@@ -249,6 +251,7 @@ impl Feed for Alpaca {
         }
         let now = (self.shared.clock)();
         let bars = match timeframe {
+            Timeframe::OneMinute => self.shared.intraday(symbol, "1Min", now - 7 * DAY),
             Timeframe::FiveMinutes | Timeframe::FifteenMinutes => {
                 self.shared.intraday(symbol, "5Min", now - 60 * DAY)
             }

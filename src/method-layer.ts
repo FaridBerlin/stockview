@@ -59,7 +59,7 @@ export class MethodLayer {
   }
 
   private paint(ctx: CanvasRenderingContext2D): void {
-    if (!this.lines.length) return;
+    if (!this.lines.length && !this.setups.length) return;
     const palette = this.palette();
     const [from, to] = this.chart.visibleTimes();
     const labels = this.detail && this.detail.until >= from ? this.paintSetup(ctx, this.detail, palette) : undefined;

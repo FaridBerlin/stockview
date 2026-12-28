@@ -191,7 +191,8 @@ dialog .hint { margin-top: 10px; }
   font-size: 13px;
 }
 .method-panel header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
-.method-panel header > span { display: flex; align-items: center; gap: 6px; color: var(--ink-soft); }
+.method-panel header label { display: flex; align-items: center; gap: 6px; color: var(--ink-soft); cursor: pointer; }
+.method-panel header input { margin: 0; accent-color: var(--accent); }
 .method-panel h2 { font-size: 16px; font-weight: 700; }
 .method-panel h3 { margin: 0 0 4px; font-size: 13px; font-weight: 700; }
 .method-panel p + p { margin-top: 5px; }
@@ -217,9 +218,10 @@ dialog .hint { margin-top: 10px; }
 .legend { padding: 12px 16px 8px; }
 .legend h2 { font-size: 20px; font-weight: 400; letter-spacing: -0.01em; }
 .legend strong { font-weight: 750; }
+.legend h2 small { margin-left: 10px; font-size: 13px; letter-spacing: 0; color: var(--ink-soft); }
 .legend p { display: flex; flex-wrap: wrap; gap: 0 16px; min-height: 20px; color: var(--ink-soft); }
 .legend b { color: var(--ink); font-weight: 550; }
-#chart { position: relative; flex: 1; min-height: 0; transition: opacity 0.15s; }
+#chart { position: relative; isolation: isolate; flex: 1; min-height: 0; transition: opacity 0.15s; }
 #chart.loading { opacity: 0.45; }
 .chart-text {
   position: absolute;
@@ -233,12 +235,14 @@ dialog .hint { margin-top: 10px; }
 }
 .message {
   position: absolute;
+  z-index: 1;
   inset: 76px 16px auto;
   padding: 10px 14px;
   border: 1px solid var(--down);
   border-radius: 8px;
   background: var(--surface);
 }
+.message.note { border-color: var(--accent); }
 
 .up { color: var(--up); }
 .down { color: var(--down); }

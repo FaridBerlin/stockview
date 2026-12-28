@@ -59,6 +59,7 @@ pub fn next_weekday(date: NaiveDate) -> NaiveDate {
 /// The opening time of the bar that `time` belongs to.
 pub fn bar_start(timeframe: Timeframe, time: i64) -> i64 {
     match timeframe {
+        Timeframe::OneMinute => time - time.rem_euclid(60),
         Timeframe::FiveMinutes => time - time.rem_euclid(300),
         Timeframe::FifteenMinutes => time - time.rem_euclid(900),
         Timeframe::Hour => {
@@ -78,6 +79,7 @@ pub fn bar_start(timeframe: Timeframe, time: i64) -> i64 {
 pub fn bar_end(timeframe: Timeframe, start: i64) -> i64 {
     let date = date_of(start);
     let length = match timeframe {
+        Timeframe::OneMinute => 60,
         Timeframe::FiveMinutes => 300,
         Timeframe::FifteenMinutes => 900,
         Timeframe::Hour => 3600,
@@ -107,6 +109,7 @@ mod tests {
     fn finds_the_start_of_each_bar() {
         let time = at(2026, 12, 23, 11, 47); // a Wednesday
         let expect = |tf, start| assert_eq!(bar_start(tf, time), start, "{tf:?}");
+        expect(Timeframe::OneMinute, time);
         expect(Timeframe::FiveMinutes, at(2026, 12, 23, 11, 45));
         expect(Timeframe::FifteenMinutes, at(2026, 12, 23, 11, 45));
         expect(Timeframe::Hour, at(2026, 12, 23, 11, 30));

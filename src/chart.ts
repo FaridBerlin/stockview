@@ -95,7 +95,7 @@ export class StockChart {
     this.volume.applyOptions({ color: cssColor('--volume') });
   }
 
-  setData({ bars, sma20, sma50, vwap }: ChartData, timeframe: Timeframe): void {
+  setData({ bars, sma20, sma50, vwap, shown_from: from }: ChartData, timeframe: Timeframe): void {
     this.bars = bars;
     this.times = bars.map((b) => b.time);
     this.timeframe = timeframe;
@@ -106,7 +106,11 @@ export class StockChart {
     this.overlays.sma50.setData(toLine(sma50));
     this.overlays.vwap.setData(toLine(vwap));
     this.candles.priceScale().applyOptions({ autoScale: true });
-    this.api.timeScale().setVisibleLogicalRange({ from: bars.length - 130, to: bars.length + 8 });
+    const first = bars.findIndex((b) => b.time >= (from ?? 0));
+    const count = bars.length - Math.max(first, 0);
+    // On the right is room for new candles.
+    const room = Math.max(1, count * 0.05);
+    this.api.timeScale().setVisibleLogicalRange({ from: bars.length - count, to: bars.length - 1 + room });
   }
 
   /** Redraws only the newest bar, or adds one. Returns whether it added one. */
@@ -184,11 +188,11 @@ export class StockChart {
     return timeToIndex(this.times, time);
   }
 
-  /** The times at the left and right edge, with one bar to spare on each side. */
-  visibleTimes(): [number, number] {
+  /** The times at the left and right edge, with some bars to spare on each side. */
+  visibleTimes(spare = 1): [number, number] {
     const range = this.api.timeScale().getVisibleLogicalRange();
     if (!range) return [0, 0];
-    return [indexToTime(this.times, range.from - 1), indexToTime(this.times, range.to + 1)];
+    return [indexToTime(this.times, range.from - spare), indexToTime(this.times, range.to + spare)];
   }
 
   /** The opening times of the first and last bar. */

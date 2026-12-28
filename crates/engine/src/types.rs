@@ -21,6 +21,8 @@ pub struct Trade {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Timeframe {
+    #[serde(rename = "1m")]
+    OneMinute,
     #[serde(rename = "5m")]
     FiveMinutes,
     #[serde(rename = "15m")]
@@ -34,7 +36,8 @@ pub enum Timeframe {
 }
 
 impl Timeframe {
-    pub const ALL: [Self; 5] = [Self::FiveMinutes, Self::FifteenMinutes, Self::Hour, Self::Day, Self::Week];
+    pub const ALL: [Self; 6] =
+        [Self::OneMinute, Self::FiveMinutes, Self::FifteenMinutes, Self::Hour, Self::Day, Self::Week];
 
     pub fn is_intraday(self) -> bool {
         !matches!(self, Self::Day | Self::Week)
