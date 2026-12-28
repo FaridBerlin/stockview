@@ -24,6 +24,7 @@ use stream::Stream;
 
 use crate::{
     Bar, Changes, Feed, FeedError, FeedInfo, Quote, Stock, Timeframe, Trade,
+    search::search,
     session::{date_of, is_regular_hours},
 };
 
@@ -34,7 +35,8 @@ const DELAY: i64 = 16 * 60;
 const REFRESH: Duration = Duration::from_secs(15);
 /// Every so many refreshes, official closing prices are loaded again.
 const RELOAD_EVERY: u32 = 20;
-const SEARCH_LIMIT: usize = 20;
+/// How many stocks to ask for at once when ranking all of them. More would make the address too long.
+const RANKED_AT_ONCE: usize = 500;
 
 /// API keys for an Alpaca paper account. Those keys cannot move real money.
 #[derive(Clone)]
@@ -84,6 +86,8 @@ struct Shared {
     clock: fn() -> i64,
     /// Every stock Alpaca knows, by symbol.
     stocks: HashMap<String, Stock>,
+    /// Money traded per stock over the last days, to list well-known stocks first in a search.
+    turnover: Mutex<HashMap<String, f64>>,
     book: Mutex<Book>,
     stream: Stream,
 }
@@ -102,6 +106,7 @@ impl Alpaca {
             rest,
             clock: options.clock,
             stocks,
+            turnover: Mutex::default(),
             book: Mutex::default(),
             stream: Stream::start(options.stream_url, credentials, send.clone()),
         });
@@ -117,6 +122,7 @@ impl Alpaca {
 impl Shared {
     /// Keeps prices moving for stocks beyond the stream's limit, or for all while it is down.
     fn keep_fresh(&self, send: &mpsc::Sender<(String, Trade)>, stop: &mpsc::Receiver<()>) {
+        self.rank_stocks(stop);
         let mut rounds = 0;
         while stop.recv_timeout(REFRESH) == Err(mpsc::RecvTimeoutError::Timeout) {
             rounds += 1;
@@ -131,6 +137,26 @@ impl Shared {
                 // The size may already be counted in a bar, so only the price is passed on.
                 let _ = send.send((symbol, Trade { size: 0.0, ..trade }));
             }
+        }
+    }
+
+    /// Until this is done, or where a request fails, a search simply lists shorter symbols first.
+    fn rank_stocks(&self, stop: &mpsc::Receiver<()>) {
+        let symbols: Vec<_> = self.stocks.keys().cloned().collect();
+        let now = (self.clock)();
+        for part in symbols.chunks(RANKED_AT_ONCE) {
+            if stop.try_recv() == Err(mpsc::TryRecvError::Disconnected) {
+                return;
+            }
+            // A week always includes a trading day.
+            let Ok(days) = self.rest.bars(part, "1Day", now - 7 * DAY, now - DELAY, Source::AllExchanges)
+            else {
+                continue;
+            };
+            let traded = days
+                .into_iter()
+                .map(|(symbol, bars)| (symbol, bars.iter().map(|b| b.close * b.volume).sum::<f64>()));
+            lock(&self.turnover).extend(traded);
         }
     }
 
@@ -209,30 +235,8 @@ impl Feed for Alpaca {
     }
 
     fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError> {
-        let query = query.trim().to_lowercase();
-        let mut found: Vec<_> = self
-            .shared
-            .stocks
-            .values()
-            .filter_map(|stock| {
-                let symbol = stock.symbol.to_lowercase();
-                let name = stock.name.to_lowercase();
-                let rank = if symbol == query {
-                    0
-                } else if name.starts_with(&query) {
-                    1
-                } else if symbol.starts_with(&query) {
-                    2
-                } else if name.contains(&query) {
-                    3
-                } else {
-                    return None;
-                };
-                Some((rank, symbol.len(), symbol, stock))
-            })
-            .collect();
-        found.sort_unstable_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-        Ok(found.into_iter().take(SEARCH_LIMIT).map(|(.., stock)| stock.clone()).collect())
+        let turnover = lock(&self.shared.turnover);
+        Ok(search(query, self.shared.stocks.values(), |s| turnover.get(s).copied().unwrap_or(0.0)))
     }
 
     fn describe(&self, symbols: &[String]) -> Vec<Stock> {

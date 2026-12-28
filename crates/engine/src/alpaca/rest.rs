@@ -29,6 +29,8 @@ pub struct Rest {
 struct Asset {
     symbol: String,
     name: String,
+    #[serde(default)]
+    exchange: String,
 }
 
 #[derive(Deserialize)]
@@ -96,7 +98,9 @@ impl Rest {
     pub fn stocks(&self) -> Result<HashMap<String, Stock>, FeedError> {
         let url = format!("{}/v2/assets", self.trading_url);
         let assets: Vec<Asset> = self.get(&url, &[("status", "active"), ("asset_class", "us_equity")])?;
-        Ok(assets.into_iter().map(|a| (a.symbol.clone(), Stock { symbol: a.symbol, name: a.name })).collect())
+        // The free plan has no prices for stocks that are only traded over the counter.
+        let listed = assets.into_iter().filter(|a| a.exchange != "OTC");
+        Ok(listed.map(|a| (a.symbol.clone(), Stock { symbol: a.symbol, name: a.name })).collect())
     }
 
     /// Bars by symbol, in ascending time order, adjusted for stock splits.

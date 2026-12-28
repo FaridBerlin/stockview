@@ -11,6 +11,7 @@ The app starts with sample data: invented companies, with time running ten times
 - Lines, price levels, boxes and text in green, red or black, which you can move, change and undo, saved per stock
 - Auto levels and auto trend: draw support, resistance and trend lines from past turning points, calculated on your computer
 - Ten well-known trading methods, shown on the chart with one click
+- A stock search that lists matches as you type, best known first
 - A watchlist, and your positions with profit and loss
 - Light and dark themes that follow your system
 

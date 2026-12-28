@@ -35,14 +35,17 @@
       <aside class="side">
         <section aria-labelledby="watchlist-title">
           <h2 id="watchlist-title">Watchlist</h2>
-          <ul id="watchlist" class="watchlist"></ul>
           <form id="add-stock" class="add-stock">
             <label for="stock-search">Add a stock</label>
-            <input id="stock-search" list="stock-options" placeholder="Symbol or name, or AAPL, KO, V" autocomplete="off" />
-            <datalist id="stock-options"></datalist>
-            <button type="submit">Add</button>
+            <input id="stock-search" type="search" placeholder="Search by name or symbol" autocomplete="off" spellcheck="false"
+              role="combobox" aria-expanded="false" aria-controls="stock-matches" aria-autocomplete="list" />
+            <div class="matches" id="stock-matches-box" hidden>
+              <ul id="stock-matches" role="listbox" aria-label="Matching stocks"></ul>
+              <p id="stock-matches-note"></p>
+            </div>
             <p class="hint" id="add-stock-error" role="alert"></p>
           </form>
+          <ul id="watchlist" class="watchlist"></ul>
         </section>
         <section aria-labelledby="positions-title">
           <h2 id="positions-title">Your positions</h2>

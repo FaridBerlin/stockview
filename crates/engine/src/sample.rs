@@ -8,6 +8,7 @@ use chrono::NaiveDate;
 use crate::{
     Bar, Changes, Feed, FeedError, FeedInfo, Quote, Stock, Timeframe, Trade,
     chart::apply_trade,
+    search::search,
     session::{SESSION_SECONDS, next_weekday, open_of},
 };
 
@@ -153,10 +154,8 @@ impl Feed for SampleFeed {
     }
 
     fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError> {
-        let query = query.trim().to_lowercase();
-        let matches =
-            |s: &&Series| s.symbol.to_lowercase().contains(&query) || s.name.to_lowercase().contains(&query);
-        Ok(self.lock().series.iter().filter(matches).map(Series::stock).collect())
+        let stocks: Vec<_> = self.lock().series.iter().map(Series::stock).collect();
+        Ok(search(query, stocks.iter(), |_| 0.0))
     }
 
     fn describe(&self, symbols: &[String]) -> Vec<Stock> {

@@ -8,6 +8,7 @@ mod feed;
 mod levels;
 mod methods;
 mod sample;
+mod search;
 mod session;
 mod types;
 

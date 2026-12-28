@@ -8,6 +8,7 @@ import { compact, direction, money, price, signed } from './format';
 import type { MethodPalette } from './method-layer';
 import { Methods } from './methods';
 import { positionResult, totalResult, type Result } from './positions';
+import { StockSearch } from './stock-search';
 import { savedFor } from './storage';
 import {
   DRAWING_COLORS, TIMEFRAMES, isIntraday, type DrawingColor, type MarketUpdate, type OverlayId, type Position, type Quote, type Source,
@@ -311,7 +312,7 @@ const refreshFigures = new Map<'watchlist' | 'positions', () => void>();
 function renderWatchlist(): void {
   refreshFigures.delete('watchlist');
   if (!watchlist.length) {
-    $('watchlist').replaceChildren(el('li', { className: 'empty', textContent: 'Add a stock below to follow it here.' }));
+    $('watchlist').replaceChildren(el('li', { className: 'empty', textContent: 'Search for a stock above to follow it here.' }));
     return;
   }
   const refreshers: (() => void)[] = [];
@@ -346,51 +347,46 @@ function renderWatchlist(): void {
   refresh();
 }
 
-const searchBox = $<HTMLInputElement>('stock-search');
-let suggestTimer = 0;
-
-searchBox.addEventListener('input', () => {
-  clearTimeout(suggestTimer);
-  const query = searchBox.value.trim();
-  if (!query || query.includes(',')) return;
-  suggestTimer = window.setTimeout(async () => {
-    const matches = await engine.search(query).catch(() => []);
-    if (searchBox.value.trim() !== query) return;
-    $('stock-options').replaceChildren(
-      ...matches.map((s) => el('option', { value: s.symbol, textContent: s.name })));
-  }, 150);
-});
-
-/** Finds one stock by name or symbol. In a list, only exact symbols count, so nothing unexpected is added. */
+/** Finds one stock by its exact symbol, or if there is only one query, by name. */
 async function findStock(query: string, exact: boolean): Promise<StockInfo | undefined> {
   const matches = await engine.search(query);
   return matches.find((m) => m.symbol.toLowerCase() === query.toLowerCase()) ?? (exact ? undefined : matches[0]);
 }
 
-$('add-stock').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const queries = searchBox.value.split(',').map((q) => q.trim()).filter(Boolean);
-  if (!queries.length) return;
-  try {
+const notFound = (missing: string[]) => source.id === 'sample'
+  ? `No sample stock matches ${missing.join(', ')}. Real stocks need the Alpaca connection.`
+  : `No stock found for ${missing.join(', ')}. Only stocks on US exchanges are available.`;
+
+/** Adds stocks to the watchlist, and opens the chart if it is a single one. */
+async function addStocks(added: StockInfo[]): Promise<void> {
+  added.forEach((s) => stocks.set(s.symbol, s));
+  watchlist = [...new Set([...watchlist, ...added.map((s) => s.symbol)])];
+  saved.saveWatchlist(watchlist);
+  watchStocks();
+  renderWatchlist();
+  await Promise.all([
+    loadQuotes(added.map((s) => s.symbol)),
+    added.length === 1 ? showStock(added[0]!.symbol) : undefined,
+  ]);
+}
+
+const stockSearch = new StockSearch({
+  find: engine.search,
+  listed: (s) => watchlist.includes(s),
+  note: () => source.id === 'sample'
+    ? el('span', {}, 'These companies are invented. ',
+      el('button', { type: 'button', textContent: 'Connect Alpaca', onclick: () => { stockSearch.close(); $('source').click(); } }),
+      ' to find real ones, such as Broadcom or Visa. It is free.')
+    : null,
+  pick: (stock) => addStocks([stock]),
+  submit: async (text) => {
+    const queries = text.split(',').map((q) => q.trim()).filter(Boolean);
     const found = await Promise.all(queries.map((q) => findStock(q, queries.length > 1)));
     const added = found.filter((s) => s !== undefined);
     const missing = queries.filter((_, i) => !found[i]);
-    added.forEach((s) => stocks.set(s.symbol, s));
-    watchlist = [...new Set([...watchlist, ...added.map((s) => s.symbol)])];
-    saved.saveWatchlist(watchlist);
-    searchBox.value = missing.join(', ');
-    setText($('add-stock-error'), missing.length ? `No stock found for ${missing.join(', ')}. Only US stocks are available.` : '');
-    if (source.id === 'sample' && missing.length) {
-      setText($('add-stock-error'), `No sample stock matches ${missing.join(', ')}. Connect Alpaca at the top right for real ones.`);
-    }
-    if (!added.length) return;
-    watchStocks();
-    renderWatchlist();
-    await loadQuotes(added.map((s) => s.symbol));
-    if (added.length === 1) await showStock(added[0]!.symbol);
-  } catch (error) {
-    setText($('add-stock-error'), `Could not add this. ${describe(error)}`);
-  }
+    if (added.length) await addStocks(added);
+    return { left: missing.join(', '), problem: missing.length ? notFound(missing) : '' };
+  },
 });
 
 function renderPositions(): void {
@@ -477,7 +473,7 @@ async function useSource(next: Source): Promise<void> {
   symbol = '';
   quotes.clear();
   setText($('status'), '');
-  setText($('add-stock-error'), '');
+  stockSearch.clear();
   $('source').textContent = source.label;
   $('source').title = 'Change the price source';
   $('source').classList.toggle('is-sample', source.id === 'sample');
