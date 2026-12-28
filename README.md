@@ -11,7 +11,7 @@ The app starts with sample data: invented companies, with time running ten times
 - 20-bar and 50-bar moving averages, and VWAP up to one week
 - Lines, price levels, boxes and text in green, red or black, which you can move, change and undo, saved per stock
 - Auto levels and auto trend: draw support, resistance and trend lines from past turning points, calculated on your computer
-- Ten well-known trading methods, shown on the chart with one click
+- Fifteen well-known trading methods, shown on the chart with one click
 - A stock search that lists matches as you type, best known first
 - A watchlist, and your positions with profit and loss
 - Light and dark themes that follow your system
@@ -104,6 +104,13 @@ Click a method at the left to see its lines, where its rules would have entered,
 | 20-day breakout | 1 day | The price closes above its 20-day high |
 | Average crossover | 1 day | The 20-day average crosses above the 50-day average |
 | Dip buying (RSI 2) | 1 day | The 2-day RSI falls below 10 above the 200-day average |
+| Pivot points | 5 or 15 minutes | The price touches one of the levels from yesterday's prices and turns |
+| MACD | 1 day | MACD crosses above its signal line, below zero and above the 200-day average |
+| Ichimoku cloud | 1 day | The price ends a dip above the cloud |
+| Fibonacci | 5 or 15 minutes, or 1 day | The price gives back half of a strong move and turns |
+| Support & resistance | 5 or 15 minutes, or 1 day | The price touches a level where it turned at least twice before, and turns again |
+
+Fibonacci levels appear once a move's end is confirmed, four candles after its high or low, because nobody could have drawn them earlier. The same goes for support and resistance. MACD is drawn in its own area below the volume. The Ichimoku cloud ends at the newest candle.
 
 These are common methods in no particular order, each with one simple set of rules. Traders use many variations. The rules only look at finished candles, and when a candle reaches both the stop and the target, the stop counts. Costs are left out. The exact rules are in `crates/engine/src/methods/rules.rs`.
 

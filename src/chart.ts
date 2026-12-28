@@ -15,12 +15,20 @@ const cssColor = (name: string) =>
 
 const toItem = (bar: Bar): BarItem => ({ ...bar, time: bar.time as UTCTimestamp });
 
+/** A line whose values are not prices. */
+export interface LowerLine {
+  points: LinePoint[];
+  color: string;
+}
+
 /** Owns the price chart and converts between screen positions and prices/times. */
 export class StockChart {
   readonly api: IChartApi;
   readonly candles: ISeriesApi<'Custom', Time, BarItem | CustomSeriesWhitespaceData<Time>, CandleOptions, Partial<CandleOptions>>;
   private readonly volume: ISeriesApi<'Custom', Time, BarItem | CustomSeriesWhitespaceData<Time>>;
   private readonly overlays: Record<OverlayId, ISeriesApi<'Line'>>;
+  /** Lines in their own pane below the volume. The library removes the pane with its last line. */
+  private lower: ISeriesApi<'Line'>[] = [];
   private bars: Bar[] = [];
   private times: number[] = [];
   private timeframe: Timeframe = '1D';
@@ -97,6 +105,8 @@ export class StockChart {
   }
 
   setData({ bars, finer, sma20, sma50, vwap, shown_from: from }: ChartData, timeframe: Timeframe): void {
+    // Their times belong to the chart before.
+    this.showLower([]);
     this.bars = finer?.bars ?? bars;
     this.times = this.bars.map((b) => b.time);
     this.timeframe = finer?.timeframe ?? timeframe;
@@ -180,6 +190,24 @@ export class StockChart {
 
   showOverlay(id: OverlayId, visible: boolean): void {
     this.overlays[id].applyOptions({ visible });
+  }
+
+  /** Shows lines below the volume, on a scale of their own with a mark at zero. */
+  showLower(lines: LowerLine[]): void {
+    while (this.lower.length > lines.length) this.api.removeSeries(this.lower.pop()!);
+    lines.forEach(({ points, color }, i) => {
+      let series = this.lower[i];
+      if (!series) {
+        series = this.api.addSeries(LineSeries, { lineWidth: 2, priceLineVisible: false, crosshairMarkerVisible: false }, 2);
+        if (i === 0) {
+          series.createPriceLine({ price: 0, color: cssColor('--ink-soft'), lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: '' });
+          this.api.panes()[2]?.setStretchFactor(1.4);
+        }
+        this.lower.push(series);
+      }
+      series.applyOptions({ color });
+      series.setData(this.toLine(points));
+    });
   }
 
   setPanning(enabled: boolean): void {

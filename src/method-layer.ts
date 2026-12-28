@@ -8,6 +8,7 @@ export interface MethodPalette {
   fast: string;
   slow: string;
   edge: string;
+  cloud: string;
   good: string;
   bad: string;
   ink: string;
@@ -16,6 +17,8 @@ export interface MethodPalette {
 
 const MARKER = 6;
 const LABEL_HEIGHT = 16;
+/** The least distance between the names of two levels. */
+const NAME_HEIGHT = 13;
 /** An open setup is drawn a few bars into the empty space on the right. */
 const OPEN_BARS = 6;
 
@@ -31,7 +34,9 @@ export class MethodLayer {
   }
 
   show(lines: MethodLine[], setups: Setup[], detail: Setup | undefined): void {
-    this.lines = lines;
+    const palette = this.palette();
+    this.chart.showLower(lines.filter((l) => l.own_scale).map((l) => ({ points: l.pieces.flat(), color: palette[l.look] })));
+    this.lines = lines.filter((l) => !l.own_scale);
     this.setups = setups;
     this.detail = detail;
     this.repaint();
@@ -66,10 +71,11 @@ export class MethodLayer {
     const [from, to] = this.chart.visibleTimes();
     const labels = this.detail && this.detail.until >= from ? this.paintSetup(ctx, this.detail, palette) : undefined;
 
+    this.paintCloud(ctx, palette, from, to);
     ctx.save();
-    ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     for (const line of this.lines) {
+      ctx.lineWidth = line.look === 'cloud' ? 1 : 2;
       ctx.strokeStyle = palette[line.look];
       ctx.setLineDash(line.look === 'edge' ? [6, 4] : []);
       for (const piece of line.pieces) {
@@ -83,11 +89,80 @@ export class MethodLayer {
       }
     }
     ctx.restore();
+    this.paintNames(ctx, palette, from, to);
 
     for (const setup of this.setups) {
       if (setup.time >= from && setup.time <= to) this.paintMarker(ctx, setup, palette);
     }
     labels?.();
+  }
+
+  /** Shades the space between the two cloud lines, green where the first is the higher one. */
+  private paintCloud(ctx: CanvasRenderingContext2D, palette: MethodPalette, from: number, to: number): void {
+    const [first, second] = this.lines.filter((l) => l.look === 'cloud').map((l) => l.pieces.flat());
+    if (!first || !second) return;
+    const others = new Map(second.map((p) => [p.time, p.value]));
+    const columns = first.flatMap(({ time, value }) => {
+      const other = others.get(time);
+      if (other === undefined || time < from || time > to) return [];
+      const a = this.chart.toScreen({ time, price: value });
+      const b = this.chart.toScreen({ time, price: other });
+      return a && b ? [{ x: a.x, a: a.y, b: b.y }] : [];
+    });
+    const fill = (rising: boolean) => {
+      ctx.fillStyle = rising ? palette.good : palette.bad;
+      ctx.beginPath();
+      for (const [i, right] of columns.entries()) {
+        const left = columns[i - 1];
+        if (!left) continue;
+        // Where the lines cross between two bars, each side of the crossing has its own color.
+        const [before, after] = [left.b - left.a, right.b - right.a];
+        const mine = (gap: number) => (rising ? gap > 0 : gap < 0);
+        if (!mine(before) && !mine(after)) continue;
+        const share = before / (before - after);
+        const cross = { x: left.x + share * (right.x - left.x), a: left.a + share * (right.a - left.a) };
+        const [l, r] = [mine(before) ? left : { ...cross, b: cross.a }, mine(after) ? right : { ...cross, b: cross.a }];
+        ctx.moveTo(l.x, l.a);
+        ctx.lineTo(r.x, r.a);
+        ctx.lineTo(r.x, r.b);
+        ctx.lineTo(l.x, l.b);
+        ctx.closePath();
+      }
+      ctx.fill();
+    };
+    ctx.save();
+    ctx.globalAlpha = 0.16;
+    fill(true);
+    fill(false);
+    ctx.restore();
+  }
+
+  /** Writes the name and price of each level above the start of its newest visible piece. */
+  private paintNames(ctx: CanvasRenderingContext2D, palette: MethodPalette, from: number, to: number): void {
+    const names = this.lines.flatMap((line) => {
+      const piece = line.pieces.filter((p) => p.length && p[0]!.time <= to && p.at(-1)!.time >= from).at(-1);
+      if (!piece || piece.length < 2 || piece.some((p) => p.value !== piece[0]!.value)) return [];
+      const start = this.chart.toScreen({ time: Math.max(piece[0]!.time, from), price: piece[0]!.value });
+      return start ? [{ x: Math.max(start.x, 0) + 4, y: start.y - 8, text: `${line.name}  ${price.format(piece[0]!.value)}`, color: palette[line.look] }] : [];
+    }).sort((a, b) => a.y - b.y);
+    ctx.save();
+    ctx.font = `600 11px ${getComputedStyle(document.body).fontFamily}`;
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = palette.surface;
+    let last = -Infinity;
+    const { width } = this.chart.plotSize();
+    for (const { x: start, y, text, color } of names) {
+      // On a small chart, levels can be too close together to name them all.
+      if (y - last < NAME_HEIGHT) continue;
+      last = y;
+      const x = Math.min(start, width - ctx.measureText(text).width - 4);
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y);
+    }
+    ctx.restore();
   }
 
   /** A triangle below the candle for buying, or above it for going short. */

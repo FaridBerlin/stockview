@@ -135,7 +135,7 @@ export interface Measure {
 export interface MethodInfo {
   id: string;
   name: string;
-  style: 'day' | 'swing';
+  style: 'day' | 'swing' | 'both';
   usesVolume: boolean;
   timeframes: Timeframe[];
   idea: string;
@@ -145,7 +145,9 @@ export interface MethodInfo {
 
 export interface MethodLine {
   name: string;
-  look: 'fast' | 'slow' | 'edge';
+  look: 'fast' | 'slow' | 'edge' | 'cloud';
+  /** The values are not prices, so the line gets its own place below the chart. */
+  own_scale: boolean;
   pieces: LinePoint[][];
 }
 

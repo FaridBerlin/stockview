@@ -18,17 +18,46 @@ pub fn sma(bars: &[Bar], length: usize) -> Line {
 }
 
 pub fn ema(bars: &[Bar], length: usize) -> Line {
-    let start = sma(&bars[..bars.len().min(length)], length);
+    ema_of(bars.iter().map(|b| Some(b.close)), length)
+}
+
+/// An exponential average of another line. It starts from the plain average of the first values.
+fn ema_of(values: impl Iterator<Item = Option<f64>>, length: usize) -> Line {
     let weight = 2.0 / (length as f64 + 1.0);
-    let mut value = None;
-    bars.iter()
-        .enumerate()
-        .map(|(i, bar)| {
-            value = match value {
-                Some(v) => Some(v + weight * (bar.close - v)),
-                None => start.get(i).copied().flatten(),
+    let (mut sum, mut count) = (0.0, 0);
+    let mut average = None;
+    values
+        .map(|value| {
+            let value = value?;
+            average = match average {
+                Some(a) => Some(a + weight * (value - a)),
+                None => {
+                    sum += value;
+                    count += 1;
+                    (count == length).then(|| sum / length as f64)
+                }
             };
-            value
+            average
+        })
+        .collect()
+}
+
+/// The MACD line, which is the 12-bar average less the 26-bar average, and its 9-bar signal line.
+pub fn macd(bars: &[Bar]) -> (Line, Line) {
+    let difference: Line =
+        ema(bars, 12).into_iter().zip(ema(bars, 26)).map(|(fast, slow)| Some(fast? - slow?)).collect();
+    let signal = ema_of(difference.iter().copied(), 9);
+    (difference, signal)
+}
+
+/// The middle between the highest high and the lowest low of the last `length` bars.
+pub fn midpoint(bars: &[Bar], length: usize) -> Line {
+    (0..bars.len())
+        .map(|i| {
+            let window = &bars[(i + 1).checked_sub(length)?..=i];
+            let high = window.iter().map(|b| b.high).fold(f64::NEG_INFINITY, f64::max);
+            let low = window.iter().map(|b| b.low).fold(f64::INFINITY, f64::min);
+            Some((high + low) / 2.0)
         })
         .collect()
 }
@@ -131,6 +160,20 @@ mod tests {
         assert_eq!(sma(&bars, 3), [None, None, Some(2.0), Some(11.0 / 3.0)]);
         assert_eq!(ema(&bars, 3), [None, None, Some(2.0), Some(4.0)]);
         assert_eq!(ema(&bars, 9), [None; 4]);
+    }
+
+    #[test]
+    fn macd_compares_two_averages() {
+        let (macd, signal) = macd(&closes(&(0..60).map(f64::from).collect::<Vec<_>>()));
+        assert_eq!((macd[24], signal[32]), (None, None));
+        // On a steady rise, an average trails the price by half its length.
+        assert!((macd[59].unwrap() - 7.0).abs() < 1e-9);
+        assert!((signal[33].unwrap() - 7.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn midpoint_uses_highs_and_lows() {
+        assert_eq!(midpoint(&closes(&[1.0, 9.0, 3.0]), 2), [None, Some(5.0), Some(6.0)]);
     }
 
     #[test]

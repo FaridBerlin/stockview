@@ -3,9 +3,9 @@ use serde::Serialize;
 use crate::Bar;
 
 /// How many of the newest bars are searched.
-const LOOKBACK: usize = 250;
+pub(crate) const LOOKBACK: usize = 250;
 /// A turning point is higher or lower than this many bars on each side.
-const REACH: usize = 4;
+pub(crate) const REACH: usize = 4;
 /// How many levels are returned on each side of the current price.
 const PER_SIDE: usize = 2;
 /// A trend line spans at least this many bars.
@@ -66,15 +66,17 @@ pub fn find_levels(bars: &[Bar]) -> Vec<Level> {
     levels
 }
 
-struct Turn {
-    bar: usize,
-    kind: LevelKind,
-    price: f64,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Turn {
+    pub bar: usize,
+    pub kind: LevelKind,
+    pub price: f64,
     /// From 1 for the oldest bar to 2 for the newest.
     weight: f64,
 }
 
-fn turning_points(bars: &[Bar]) -> Vec<Turn> {
+/// Prices that no bar nearby went past. One is only known `REACH` bars later.
+pub(crate) fn turning_points(bars: &[Bar]) -> Vec<Turn> {
     let mut turns = Vec::new();
     for i in REACH..bars.len().saturating_sub(REACH) {
         let weight = 1.0 + i as f64 / bars.len() as f64;
@@ -152,21 +154,21 @@ pub fn find_trend_lines(bars: &[Bar]) -> Vec<TrendLine> {
 }
 
 #[derive(Debug, Default)]
-struct Cluster {
+pub(crate) struct Cluster {
     lowest: f64,
     sum: f64,
-    touches: usize,
+    pub touches: usize,
     strength: f64,
 }
 
 impl Cluster {
-    fn price(&self) -> f64 {
+    pub fn price(&self) -> f64 {
         self.sum / self.touches as f64
     }
 }
 
 /// Groups turns whose prices span no more than `width`.
-fn cluster(mut turns: Vec<Turn>, width: f64) -> Vec<Cluster> {
+pub(crate) fn cluster(mut turns: Vec<Turn>, width: f64) -> Vec<Cluster> {
     turns.sort_by(|a, b| a.price.total_cmp(&b.price));
     let mut clusters: Vec<Cluster> = Vec::new();
     for turn in turns {
