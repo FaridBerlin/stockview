@@ -103,6 +103,23 @@ export interface FoundTrendLine {
   touches: number;
 }
 
+/** What the price did over a period. */
+export interface Measure {
+  firstTime: number;
+  lastTime: number;
+  bars: number;
+  open: number;
+  close: number;
+  change: number;
+  changePercent: number;
+  high: number;
+  highTime: number;
+  low: number;
+  lowTime: number;
+  rangePercent: number;
+  averageVolume: number;
+}
+
 /** A trading method. The rules are in crates/engine/src/methods. */
 export interface MethodInfo {
   id: string;

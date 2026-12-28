@@ -191,6 +191,31 @@ export class StockChart {
     return [indexToTime(this.times, range.from - 1), indexToTime(this.times, range.to + 1)];
   }
 
+  /** The opening times of the first and last bar. */
+  period(): [number, number] {
+    return [this.times[0] ?? 0, this.times.at(-1) ?? 0];
+  }
+
+  /** The first bar at or after a time. Times after the last bar stay as they are. */
+  nearestTime(time: number): number {
+    return this.times.find((t) => t >= time) ?? time;
+  }
+
+  /** Scrolls and zooms to a period, and waits until the chart shows it. */
+  async showPeriod(from: number, to: number): Promise<void> {
+    const [first, last] = [this.indexOf(from), this.indexOf(to)];
+    // At least ten bars wide, so a single day still looks like a chart.
+    const margin = Math.max(1, (10 - (last - first)) / 2);
+    const scale = this.api.timeScale();
+    scale.setVisibleLogicalRange({ from: first - margin, to: last + margin });
+    // The chart moves with its next drawing. It may stop short where bars cannot get any narrower.
+    for (let waited = 0; waited < 1000; waited += 20) {
+      const shown = scale.getVisibleLogicalRange();
+      if (shown && Math.abs(shown.from - (first - margin)) < 1 && Math.abs(shown.to - (last + margin)) < 1) return;
+      await new Promise((done) => setTimeout(done, 20));
+    }
+  }
+
   /** Scrolls to a period, unless it is in view already. */
   reveal(from: number, to: number): void {
     const range = this.api.timeScale().getVisibleLogicalRange();

@@ -39,7 +39,7 @@ export class Methods {
       /** The chart shown now, to ignore answers for one the user has left. */
       chartId(): number;
       timeframe(): Timeframe;
-      openTimeframe(timeframe: Timeframe): Promise<void>;
+      openTimeframe(timeframe: Timeframe): Promise<unknown>;
       sourceId(): string;
       change(): void;
       error(reason: unknown): void;
@@ -50,6 +50,22 @@ export class Methods {
   }
 
   get active(): boolean { return this.current !== null; }
+
+  get currentId(): string | null { return this.current?.id ?? null; }
+  get ids(): string[] { return this.all.map((m) => m.id); }
+
+  /** Shows a method by its id, or none. */
+  async show(id: string | null): Promise<void> {
+    if (id === this.currentId) return this.refresh();
+    const method = id === null ? this.current : this.all.find((m) => m.id === id);
+    if (!method) throw new Error(`There is no method called ${id}.`);
+    await this.toggle(method);
+  }
+
+  /** The active method and what it found, or null. */
+  report(): { info: MethodInfo; result: MethodResult } | null {
+    return this.current && this.result && { info: this.current, result: this.result };
+  }
 
   async load(): Promise<void> {
     this.all = await engine.methods();

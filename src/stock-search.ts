@@ -129,7 +129,8 @@ export class StockSearch {
     this.close();
     try {
       const { left, problem } = await this.on.submit(query);
-      this.box.value = left;
+      // Loading takes a moment, and the user may have typed something new meanwhile.
+      if (this.query === query) this.box.value = left;
       setText(this.error, problem);
     } catch (error) {
       this.fail('Could not add this.', error);

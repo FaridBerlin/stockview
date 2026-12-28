@@ -124,6 +124,22 @@ export class DrawingTools {
     this.commit([...this.drawings.filter((d) => !(d.kind === kind && d.found)), ...added]);
   }
 
+  list(): readonly Drawing[] {
+    return this.drawings;
+  }
+
+  add(drawings: Drawing[]): void {
+    this.commit([...this.drawings, ...drawings]);
+  }
+
+  /** Returns whether there was such a drawing. */
+  remove(id: string): boolean {
+    if (!this.drawings.some((d) => d.id === id)) return false;
+    if (this.selected === id) this.selected = null;
+    this.commit(this.drawings.filter((d) => d.id !== id));
+    return true;
+  }
+
   removeSelected(): void {
     if (!this.selected) return;
     const id = this.selected;

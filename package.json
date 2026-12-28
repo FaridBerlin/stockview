@@ -1,11 +1,12 @@
 {
   "name": "stock-view",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "A simple, stocks-only charting app",
   "scripts": {
     "test": "vitest run && cargo test --workspace",
     "dev": "tauri dev",
     "build": "tauri build",
+    "command": "node scripts/command.mjs",
     "dev:ui": "vite --port 5173 --strictPort",
     "build:ui": "tsc --noEmit && vite build"
   },
