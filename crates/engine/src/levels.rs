@@ -158,6 +158,8 @@ pub(crate) struct Cluster {
     lowest: f64,
     sum: f64,
     pub touches: usize,
+    /// The bar of the earliest turn.
+    pub first: usize,
     strength: f64,
 }
 
@@ -173,11 +175,12 @@ pub(crate) fn cluster(mut turns: Vec<Turn>, width: f64) -> Vec<Cluster> {
     let mut clusters: Vec<Cluster> = Vec::new();
     for turn in turns {
         if clusters.last().is_none_or(|c| turn.price - c.lowest > width) {
-            clusters.push(Cluster { lowest: turn.price, ..Cluster::default() });
+            clusters.push(Cluster { lowest: turn.price, first: turn.bar, ..Cluster::default() });
         }
         let current = clusters.last_mut().expect("one was just added if there was none");
         current.sum += turn.price;
         current.touches += 1;
+        current.first = current.first.min(turn.bar);
         current.strength += turn.weight;
     }
     clusters

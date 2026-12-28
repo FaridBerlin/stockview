@@ -141,6 +141,10 @@ export interface MethodInfo {
   idea: string;
   entry: string;
   exit: string;
+  /** What has to happen for the next entry. */
+  waitingFor: string;
+  /** The exit rule in a few words, for methods without a target. */
+  leave: string | null;
 }
 
 export interface MethodLine {
@@ -159,8 +163,14 @@ export interface Setup {
   stop: number;
   /** Null if the method leaves by its own rule instead. */
   target: number | null;
+  /** What the entry was based on, in a few words. */
+  reason: string;
   outcome: 'open' | 'target' | 'stop' | 'rule' | 'dayEnd';
   until: number;
+  /** The price at which it was closed, or the last close while it is open. */
+  exit: number;
+  /** While open: the price beyond which the exit rule closes it, if that is a price. */
+  leaveAt: number | null;
   /** Profit or loss as a multiple of the risk. */
   result: number;
 }

@@ -57,6 +57,10 @@ pub struct MethodInfo {
     pub idea: &'static str,
     pub entry: &'static str,
     pub exit: &'static str,
+    /// What has to happen for the next entry.
+    pub waiting_for: &'static str,
+    /// The exit rule in a few words, for methods without a target.
+    pub leave: Option<&'static str>,
 }
 
 /// How a line should look.
@@ -76,7 +80,7 @@ pub enum Look {
     Stop,
     /// Helps to see where other lines come from.
     Guide,
-    /// The space between the two lines with this look is shaded.
+    /// The space between the two pieces of this line is shaded.
     Cloud,
 }
 
@@ -168,7 +172,7 @@ impl Method {
                 Style::Day,
                 "After an extreme move, the price often returns to its average.",
                 "The price closes outside a Bollinger band with RSI below 30 or above 70, then closes back inside.",
-                "Stop behind the last three candles. Target at the middle band.",
+                "Stop behind the last three candles. Target at the price the middle band has at entry.",
             ),
             Self::TrendPullback => (
                 "Trend pullback",
@@ -240,7 +244,31 @@ impl Method {
             Style::Both => BOTH,
         };
         let uses_volume = matches!(self, Self::Vwap | Self::Scalping | Self::Momentum);
-        MethodInfo { id: self, name, style, uses_volume, timeframes, idea, entry, exit }
+        let waiting_for = match self {
+            Self::OpeningRange => "a close outside the first 15 minutes' range",
+            Self::Vwap => "a touch of VWAP that turns",
+            Self::Gap => "a gap of at least 0.5% at the open",
+            Self::Scalping => "the 9-bar and 21-bar averages to cross",
+            Self::Momentum => "a 20-bar high on twice the usual volume",
+            Self::MeanReversion => "a return from outside the bands",
+            Self::TrendPullback => "a dip to the 20-day average in an uptrend",
+            Self::Breakout => "a close above the 20-day high",
+            Self::AverageCross => "the 20-day average to cross above the 50-day",
+            Self::DipBuying => "RSI below 10, above the 200-day average",
+            Self::PivotPoints => "a touch of a level that turns",
+            Self::Macd => "MACD to cross its signal line below zero",
+            Self::Ichimoku => "a dip that ends above the cloud",
+            Self::Fibonacci => "a return to the 50% level that turns",
+            Self::SupportResistance => "a touch of a level that turns",
+        };
+        let leave = match self {
+            Self::Breakout => Some("Sell below the 10-day low"),
+            Self::AverageCross => Some("Sell when 20-day crosses below 50-day"),
+            Self::DipBuying => Some("Sell above the 5-day average"),
+            Self::Macd => Some("Sell when MACD crosses below its signal"),
+            _ => None,
+        };
+        MethodInfo { id: self, name, style, uses_volume, timeframes, idea, entry, exit, waiting_for, leave }
     }
 
     /// Applies the method to every finished bar. A bar still in progress could change its mind.
@@ -254,8 +282,17 @@ impl Method {
         let bars = chart.bars();
         let finished = bars.iter().rposition(|b| bar_end(timeframe, b.time) <= now).map_or(0, |i| i + 1);
         let bars: &[Bar] = &bars[..finished];
-        let rules::Plan { lines, parts, entries, leave } = rules::plan(self, bars);
-        let setups = trades::follow(bars, &entries, (timeframe != Timeframe::Day).then_some(now), &*leave);
+        let rules::Plan { lines, parts, entries, leave, leave_at, reason } = rules::plan(self, bars);
+        let mut setups =
+            trades::follow(bars, &entries, (timeframe != Timeframe::Day).then_some(now), &*leave);
+        for setup in &mut setups {
+            if let Ok(bar) = bars.binary_search_by_key(&setup.time, |b| b.time) {
+                setup.reason = reason(bar, setup.side);
+            }
+            if setup.outcome == Outcome::Open {
+                setup.leave_at = leave_at.as_ref().and_then(|line| *line.last()?);
+            }
+        }
         Some(MethodResult {
             lines,
             parts,

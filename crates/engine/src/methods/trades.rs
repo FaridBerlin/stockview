@@ -49,15 +49,22 @@ pub enum Outcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Setup {
     pub time: i64,
     pub side: Side,
     pub entry: f64,
     pub stop: f64,
     pub target: Option<f64>,
+    /// What the entry was based on, in a few words.
+    pub reason: String,
     pub outcome: Outcome,
     /// When the position was closed, or the newest bar while it is open.
     pub until: i64,
+    /// The price at which the position was closed, or the last close while it is open.
+    pub exit: f64,
+    /// While open: the price beyond which the method's exit rule closes it, if that is a price.
+    pub leave_at: Option<f64>,
     /// Profit or loss as a multiple of the risk. While open, measured at the last close.
     pub result: f64,
 }
@@ -147,8 +154,11 @@ pub fn follow(
             entry: start.close,
             stop: entry.stop,
             target: entry.target,
+            reason: String::new(),
             outcome,
             until: bars[bar].time,
+            exit: price,
+            leave_at: None,
             result: (price - start.close) * sign / risk,
         });
     }
@@ -252,8 +262,11 @@ mod tests {
             entry: 1.0,
             stop: 0.5,
             target: None,
+            reason: String::new(),
             outcome,
             until: 0,
+            exit: 1.0,
+            leave_at: None,
             result,
         };
         let summary = Summary::of(&[

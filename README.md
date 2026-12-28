@@ -92,6 +92,8 @@ The app remembers the charts, their periods and methods for next time, separatel
 
 Click a method at the left to see its lines, where its rules would have entered, and the stop and target of each setup. A panel explains the rules and sums up the setups on this chart. Click it again to hide it. If the method does not work on the current range, the chart switches to one that does. The checkboxes in the panel hide single lines.
 
+The chart says why a setup was entered and how it ended, with a dot at the exit. The area below or above the entry is red up to the stop and green up to the target. Methods that leave by a rule have no target, so their green area shows the profit instead. If no setup is in view, a note says when the last one was and what the method is waiting for.
+
 | Method | Candles | Enters when |
 | --- | --- | --- |
 | Opening range (ORB) | 5 or 15 minutes | The price closes outside the range of the first 15 minutes |
@@ -110,7 +112,7 @@ Click a method at the left to see its lines, where its rules would have entered,
 | Fibonacci | 5 or 15 minutes, or 1 day | The price gives back half of a strong move and turns |
 | Support & resistance | 5 or 15 minutes, or 1 day | The price touches a level where it turned at least twice before, and turns again |
 
-Fibonacci shows one move at a time: the newest one in view, or the one that an earlier setup came from. Its levels appear once a move's end is confirmed, four candles after its high or low, because nobody could have drawn them earlier. The same goes for support and resistance. MACD is drawn in its own area below the volume. The Ichimoku cloud ends at the newest candle.
+Fibonacci shows one move at a time: the one that the setup came from, or without a setup the newest one in view. Its levels appear once a move's end is confirmed, four candles after its high or low, because nobody could have drawn them earlier. The same goes for support and resistance. MACD is drawn in its own area below the volume. The Ichimoku cloud ends at the newest candle.
 
 These are common methods in no particular order, each with one simple set of rules. Traders use many variations. The rules only look at finished candles, and when a candle reaches both the stop and the target, the stop counts. Costs are left out. The exact rules are in `crates/engine/src/methods/rules.rs`.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { besideBox, bodyWidth, distanceToRect, distanceToSegment, includeNear, indexToTime, partAt, spread, spreadWithin, timeToIndex } from '../src/geometry';
+import { besideBox, bodyWidth, distanceToRect, distanceToSegment, firstFree, includeNear, indexToTime, partAt, spread, spreadWithin, timeToIndex } from '../src/geometry';
 import { totalResult } from '../src/positions';
 import { candlesFor, rangeFor, shownCandles } from '../src/ranges';
 import type { Timeframe } from '../src/types';
@@ -106,5 +106,12 @@ describe('candle shape', () => {
 
   it('finds the part of a method that applies at a time', () => {
     expect([5, 10, 15, 30].map((time) => partAt([10, 20, 30], time))).toEqual([0, 0, 0, 2]);
+  });
+
+  it('finds room for a name', () => {
+    const box = (x: number, y: number) => ({ x, y, width: 10, height: 10 });
+    expect(firstFree([box(0, 0), box(5, 12), box(20, 0)], [box(5, 5)])).toEqual(box(20, 0));
+    expect(firstFree([box(0, 0)], [box(10, 0)])).toEqual(box(0, 0));
+    expect(firstFree([box(0, 0)], [box(9, 9)])).toBeUndefined();
   });
 });
