@@ -1,20 +1,20 @@
 import '@fontsource-variable/public-sans';
 import './style.css';
 import { commandRunner, createCommands } from './assistant';
-import { StockChart } from './chart';
 import { $, el, setText } from './dom';
-import { DrawingTools, type Palette, type Tool } from './drawing-tools';
+import type { Palette, Tool } from './drawing-tools';
 import { engine } from './engine';
-import { compact, direction, money, price, signed } from './format';
+import { describe, direction, money, price, signed } from './format';
 import type { MethodPalette } from './method-layer';
-import { Methods } from './methods';
+import { MethodList } from './methods';
+import { Pane } from './pane';
 import { positionResult, totalResult, type Result } from './positions';
-import { CANDLE_NAMES, RANGES, candlesFor, rangeFor } from './ranges';
+import { RANGES } from './ranges';
 import { StockSearch } from './stock-search';
-import { savedFor } from './storage';
+import { savedFor, type Layout } from './storage';
 import {
-  DRAWING_COLORS, isIntraday, type DrawingColor, type MarketUpdate, type OverlayId, type Position, type Quote, type Range, type Source,
-  type StockInfo, type Timeframe,
+  DRAWING_COLORS, type DrawingColor, type MarketUpdate, type MethodInfo, type OverlayId, type Position, type Quote,
+  type Range, type Source, type StockInfo,
 } from './types';
 
 const stocks = new Map<string, StockInfo>();
@@ -23,16 +23,18 @@ let saved = savedFor('');
 let watchlist: string[] = [];
 let positions: Position[] = [];
 const quotes = new Map<string, Quote>();
-let symbol = '';
-let range: Range = '4h';
-let timeframe: Timeframe = candlesFor(range, null);
-let request = 0;
-let chartId = 0;
-/** Updates that arrived for a chart the window has not received yet. */
-let early: MarketUpdate[] = [];
-let hoverTime: number | undefined;
+/** Methods bring their own lines, so these start hidden there. Each choice counts for all charts. */
+const defaultOverlays = (): Layout['overlays'] => ({
+  sma20: { alone: true, withMethod: false },
+  sma50: { alone: true, withMethod: false },
+  vwap: { alone: true, withMethod: false },
+});
+const OVERLAY_NAMES: Record<OverlayId, string> = { sma20: '20-bar average', sma50: '50-bar average', vwap: 'VWAP' };
 
-const chart = new StockChart($('chart'));
+let overlays = defaultOverlays();
+/** Method lines that are switched off. */
+const hidden = new Set<string>();
+
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const readPalette = (): Palette => ({
   green: cssVar('--draw-green'),
@@ -51,91 +53,168 @@ const readMethodPalette = (): MethodPalette => ({
 });
 let palette = readPalette();
 let methodPalette = readMethodPalette();
-// Before the drawing tools, so the user's drawings are painted on top.
-const methods = new Methods(chart, () => methodPalette, {
-  chartId: () => chartId,
-  timeframe: () => timeframe,
-  fitChart: async () => {
-    const method = methods.active;
-    const wanted = method ? rangeFor(method, range) : range;
-    // Opening a chart tells the methods about it, unless it failed.
-    if (wanted === range && candlesFor(wanted, method) === timeframe) await methods.chartChanged();
-    else if (await showStock(symbol, wanted)) await methods.chartChanged();
-  },
+/** One chart alone, or all four in a two by two grid. */
+let count: Layout['count'] = 1;
+/** Whether the four charts share one period and method. */
+let alike = false;
+
+const panes: readonly Pane[] = [0, 1, 2, 3].map((place) => new Pane(place, {
+  palette: () => palette,
+  methodPalette: () => methodPalette,
   sourceId: () => source.id,
-  turnedOff: (method) => showNote(`${method.name} was turned off, because it ${method.timeframes.includes('1D') ? 'needs daily candles. Use it with 6M.' : 'does not work with daily candles. Use it with 1W or less.'}`),
-  change: () => renderOverlays(),
-  error: (reason) => showMessage(`Could not apply this method. ${describe(reason)}`),
-});
-const drawings = new DrawingTools($('chart'), chart, () => palette, {
-  change: (list) => saved.saveDrawings(symbol, list),
-  state: () => renderTools(),
-});
+  stockName: (s) => stocks.get(s)?.name ?? '',
+  quote: (s) => quotes.get(s),
+  drawings: (s) => saved.drawings(s),
+  saveDrawings: (pane, list) => {
+    saved.saveDrawings(pane.symbol, list);
+    panes.filter((p) => p !== pane && p.symbol === pane.symbol).forEach((p) => p.drawings.load(list));
+  },
+  overlay: (id, withMethod) => overlays[id][withMethod ? 'withMethod' : 'alone'],
+  hidden,
+  hiddenChanged: () => {
+    panes.forEach((p) => p.methods.renderPanel());
+    saveLayout();
+  },
+  opened: async (pane) => {
+    if (pane === active) renderAll();
+    watchStocks();
+    saveLayout();
+    const { symbol } = pane;
+    if (!quotes.has(symbol)) void loadQuotes([symbol]).catch(() => {});
+    if (stocks.has(symbol)) return;
+    await loadNames([symbol]);
+    pane.renderTitle();
+  },
+  methodChanged: (pane) => {
+    if (pane === active) renderMethod();
+    saveLayout();
+  },
+  toolsChanged: (pane) => { if (pane === active) renderTools(); },
+  used: activate,
+  enlarge: (pane) => {
+    if (count === 1) return;
+    activate(pane);
+    void setCount(1);
+  },
+  closeMethod: (pane) => void showMethod(null, pane),
+}));
+/** The chart that the buttons, tools and lists work on. */
+let active: Pane = panes[0]!;
+$('charts').replaceChildren(...panes.map((p) => p.element));
 
-let noteTimer = 0;
+const shown = () => (count === 4 ? panes : [active]);
 
-/** Something worth knowing that is not a problem. It goes away by itself. */
-function showNote(text: string): void {
-  showMessage(text);
-  $('message').classList.add('note');
-  noteTimer = window.setTimeout(() => showMessage(''), 7000);
+/** The charts that a new period or method is meant for. */
+const affected = (pane: Pane) => (alike ? shown() : [pane]);
+
+function activate(pane: Pane): void {
+  if (pane === active) return;
+  const before = active;
+  active = pane;
+  pane.drawings.takeOver(before.drawings);
+  renderLayout();
+  renderAll();
+  saveLayout();
 }
 
-function showMessage(text: string): void {
-  clearTimeout(noteTimer);
-  $('message').classList.remove('note');
-  $('message').textContent = text;
-  $('message').hidden = !text;
+async function showRange(range: Range, pane = active): Promise<void> {
+  await Promise.all(affected(pane).map((p) => p.target && p.open(p.target, range)));
 }
 
-const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
+async function showMethod(method: MethodInfo | null, pane = active): Promise<void> {
+  await Promise.all(affected(pane).map((p) => p.methods.show(method)));
+}
+
+const methodList = new MethodList((method) => void showMethod(method === active.methods.active ? null : method));
+
+/** Gives the other charts the period and method of the one in use. */
+async function matchCharts(): Promise<void> {
+  const { range, methods: { active: method } } = active;
+  await Promise.all(shown().map(async (p) => {
+    if (p === active || (p.range === range && p.methods.active === method)) return;
+    p.methods.prepare(method);
+    await p.open(p.target, range);
+  }));
+}
+
+async function setAlike(on: boolean): Promise<void> {
+  alike = on;
+  renderLayout();
+  saveLayout();
+  if (on) await matchCharts();
+}
+
+/** Switches between one chart and four, and waits until all of them are shown. */
+async function setCount(next: Layout['count']): Promise<void> {
+  count = next;
+  renderLayout();
+  saveLayout();
+  if (count === 1) return;
+  const free = [...watchlist, ...source.starterSymbols].filter((s) => !panes.some((p) => p.target === s));
+  for (const pane of panes) {
+    // The first time, the next stocks on the watchlist fill the empty places.
+    if (!pane.target) pane.prepare(free.shift() ?? active.target, active.range, active.methods.active);
+  }
+  await openCharts();
+  if (alike) await matchCharts();
+}
+
+/** Loads the charts that are visible but not open yet. */
+async function openCharts(): Promise<void> {
+  const waiting = shown().filter((p) => p.target && !p.symbol);
+  const symbols = waiting.map((p) => p.target);
+  await loadNames(symbols.filter((s) => !stocks.has(s)));
+  waiting.forEach((p) => p.renderTitle());
+  watchStocks();
+  await Promise.all(waiting.map(async (p) => {
+    await p.visible();
+    await p.open(p.target);
+  }));
+}
+
+function saveLayout(): void {
+  saved.saveLayout({
+    count, alike, overlays,
+    active: active.place,
+    charts: panes.map((p) => ({ symbol: p.target, range: p.range, method: p.methods.currentId })),
+    hidden: [...hidden],
+  });
+}
+
+function renderLayout(): void {
+  $('charts').classList.toggle('four', count === 4);
+  const visible = shown();
+  for (const pane of panes) {
+    pane.element.hidden = !visible.includes(pane);
+    pane.element.classList.toggle('active', pane === active);
+  }
+  $('layout').replaceChildren(...([1, 4] as const).map((n) => {
+    const button = el('button', {
+      type: 'button', textContent: n === 1 ? '1 chart' : '4 charts', onclick: () => { if (n !== count) void setCount(n); },
+      title: n === 1 ? 'Show only the chart in use' : 'Show four charts side by side',
+    });
+    button.setAttribute('aria-pressed', String(n === count));
+    return button;
+  }));
+  $('alike-choice').hidden = count === 1;
+  $<HTMLInputElement>('alike').checked = alike;
+}
+
+$('alike').addEventListener('change', () => void setAlike($<HTMLInputElement>('alike').checked));
+
+const showMessage = (text: string) => active.showMessage(text);
 
 /** Tells the engine which stocks matter most, because the live stream has a limit. */
 function watchStocks(): void {
-  const symbols = [symbol, ...watchlist, ...positions.map((p) => p.symbol)].filter(Boolean);
-  void engine.watch([...new Set(symbols)]);
-}
-
-const REPLACED = 'Another chart was opened at the same time.';
-
-/** Opens a chart and waits until it is shown. Problems are shown to the user and returned. */
-async function showStock(nextSymbol: string, nextRange = range): Promise<string | null> {
-  const nextTimeframe = candlesFor(nextRange, methods.active);
-  const mine = ++request;
-  $('chart').classList.add('loading');
-  try {
-    const data = await engine.openChart(nextSymbol, nextTimeframe, nextRange);
-    if (mine !== request) return REPLACED;
-    const changed = nextSymbol !== symbol;
-    symbol = nextSymbol;
-    range = nextRange;
-    timeframe = nextTimeframe;
-    chartId = data.id;
-    chart.setData(data, timeframe);
-    const missed = early;
-    early = [];
-    missed.forEach(applyUpdate);
-    if (changed) {
-      drawings.load(saved.drawings(symbol));
-      watchStocks();
-    }
-    showMessage('');
-    renderAll();
-    await methods.chartChanged();
-    return mine === request ? null : REPLACED;
-  } catch (error) {
-    if (mine !== request) return REPLACED;
-    const problem = `Could not load ${nextSymbol}. ${describe(error)}`;
-    showMessage(problem);
-    return problem;
-  } finally {
-    if (mine === request) $('chart').classList.remove('loading');
-  }
+  const symbols = [active, ...panes].map((p) => p.target);
+  symbols.push(...watchlist, ...positions.map((p) => p.symbol));
+  void engine.watch([...new Set(symbols.filter(Boolean))]);
 }
 
 async function loadQuotes(symbols: string[]): Promise<void> {
   for (const quote of await engine.quotes(symbols)) quotes.set(quote.symbol, quote);
   refreshFigures.forEach((refresh) => refresh());
+  shown().forEach((p) => p.renderFigures());
 }
 
 async function loadNames(symbols: string[]): Promise<void> {
@@ -144,11 +223,7 @@ async function loadNames(symbols: string[]): Promise<void> {
 
 function applyUpdate(update: MarketUpdate): void {
   for (const quote of update.quotes) quotes.set(quote.symbol, quote);
-  if (!update.chart) return;
-  if (update.chart.id === chartId) {
-    // A new candle means that the one before it is finished.
-    if (chart.update(update.chart)) void methods.refresh();
-  } else if (update.chart.id > chartId) early.push({ ...update, quotes: [] });
+  for (const tail of update.charts) panes[tail.place]?.update(tail);
 }
 
 let framePending = false;
@@ -161,72 +236,44 @@ function onUpdate(update: MarketUpdate): void {
   framePending = true;
   requestAnimationFrame(() => {
     framePending = false;
-    if (symbol) renderReadout(hoverTime);
+    shown().forEach((p) => p.renderFigures());
     refreshFigures.forEach((refresh) => refresh());
   });
 }
 
 function renderAll(): void {
   renderRanges();
-  renderOverlays();
-  renderReadout();
+  renderMethod();
   renderWatchlist();
   renderPositions();
 }
 
 function renderRanges(): void {
   $('ranges').replaceChildren(...RANGES.map(({ id, label }) => {
-    const button = el('button', { type: 'button', textContent: id, title: label, onclick: () => void showStock(symbol, id) });
-    button.setAttribute('aria-pressed', String(id === range));
+    const button = el('button', { type: 'button', textContent: id, title: label, onclick: () => void showRange(id) });
+    button.setAttribute('aria-pressed', String(id === active.range));
     return button;
   }));
 }
 
-/** Methods bring their own lines, so these start hidden there. Each choice is kept for next time. */
-const overlays: { id: OverlayId; label: string; alone: boolean; withMethod: boolean }[] = [
-  { id: 'sma20', label: '20-bar average', alone: true, withMethod: false },
-  { id: 'sma50', label: '50-bar average', alone: true, withMethod: false },
-  { id: 'vwap', label: 'VWAP', alone: true, withMethod: false },
-];
-
-function renderOverlays(): void {
-  const choice = methods.active ? 'withMethod' : 'alone';
-  $('overlays').replaceChildren(...overlays.map((o) => {
-    const unavailable = o.id === 'vwap' && !isIntraday(timeframe);
-    chart.showOverlay(o.id, o[choice]);
+/** The parts outside the charts that depend on the method of the chart in use. */
+function renderMethod(): void {
+  methodList.mark(active.methods.active);
+  const choice = active.methods.active ? 'withMethod' : 'alone';
+  $('overlays').replaceChildren(...(Object.keys(OVERLAY_NAMES) as OverlayId[]).map((id) => {
+    const unavailable = id === 'vwap' && !active.hasVwap;
     const box = el('input', {
-      type: 'checkbox', checked: o[choice] && !unavailable, disabled: unavailable,
-      onchange: () => { o[choice] = box.checked; chart.showOverlay(o.id, box.checked); },
+      type: 'checkbox', checked: overlays[id][choice] && !unavailable, disabled: unavailable,
+      onchange: () => {
+        overlays[id][choice] = box.checked;
+        panes.forEach((p) => p.showOverlays());
+        saveLayout();
+      },
     });
-    const swatch = el('span', { className: `swatch ${o.id}` });
-    return el('label', { title: unavailable ? 'VWAP starts anew every day, so it needs a range up to 1W' : '' }, box, swatch, o.label);
+    const swatch = el('span', { className: `swatch ${id}` });
+    return el('label', { title: unavailable ? 'VWAP starts anew every day, so it needs a range up to 1W' : '' }, box, swatch, OVERLAY_NAMES[id]);
   }));
 }
-
-function renderReadout(time?: number): void {
-  $('stock-title').replaceChildren(el('strong', { textContent: symbol }), ` ${stocks.get(symbol)?.name ?? ''}`,
-    el('small', { textContent: CANDLE_NAMES[timeframe] }));
-  const found = chart.barAt(time);
-  if (!found) return;
-  const { bar, previous } = found;
-  const change = previous ? bar.close - previous.close : 0;
-  const percent = previous ? (change / previous.close) * 100 : 0;
-  const item = (label: string, value: string) => el('span', {}, `${label} `, el('b', { textContent: value }));
-  $('readout').replaceChildren(
-    el('span', { textContent: chart.formatBarTime(bar.time) }),
-    item('Open', price.format(bar.open)),
-    item('High', price.format(bar.high)),
-    item('Low', price.format(bar.low)),
-    item('Close', price.format(bar.close)),
-    el('span', { className: direction(change), textContent: `${signed(change)} (${signed(percent)}%)` }),
-    item('Volume', compact.format(bar.volume)),
-  );
-}
-
-chart.api.subscribeCrosshairMove((e) => {
-  hoverTime = e.time as number | undefined;
-  if (symbol) renderReadout(hoverTime);
-});
 
 const ICONS: Record<Tool | 'find' | 'findTrend' | 'undo' | 'delete' | 'clear', string> = {
   select: 'M5 3l12 8-6 1-3 6z',
@@ -242,6 +289,7 @@ const ICONS: Record<Tool | 'find' | 'findTrend' | 'undo' | 'delete' | 'clear', s
 };
 
 function renderTools(): void {
+  const { drawings } = active;
   type State = { pressed?: boolean; disabled?: boolean };
   const button = (icon: keyof typeof ICONS, name: string, hint: string, action: () => void, state: State = {}) => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -278,8 +326,8 @@ function renderTools(): void {
   colors.setAttribute('aria-label', 'Drawing color');
 
   // Rebuilding the buttons would drop the keyboard focus, so it is put back.
-  const active = document.activeElement;
-  const focused = active instanceof HTMLElement && active.closest('#tools') ? active.dataset.tool : undefined;
+  const focus = document.activeElement;
+  const focused = focus instanceof HTMLElement && focus.closest('#tools') ? focus.dataset.tool : undefined;
   $('tools').replaceChildren(
     ...DRAWING_COLORS.map(line),
     tool('select', 'Select', 'Select and move (V)'),
@@ -297,22 +345,24 @@ function renderTools(): void {
 }
 
 async function findLevels(): Promise<void> {
+  const pane = active;
   try {
-    const levels = await engine.findLevels(chartId);
-    if (levels) drawings.showLevels(levels);
+    const levels = await engine.findLevels(pane.chartId);
+    if (levels) pane.drawings.showLevels(levels);
   } catch (error) {
-    showMessage(`Could not find levels. ${describe(error)}`);
+    pane.showMessage(`Could not find levels. ${describe(error)}`);
   }
 }
 
 async function findTrendLines(): Promise<void> {
+  const pane = active;
   try {
-    const lines = await engine.findTrendLines(chartId);
+    const lines = await engine.findTrendLines(pane.chartId);
     if (!lines) return;
-    drawings.showTrendLines(lines);
-    showMessage(lines.length ? '' : 'No trend line fits this chart: every line through its turning points has been broken.');
+    pane.drawings.showTrendLines(lines);
+    pane.showMessage(lines.length ? '' : 'No trend line fits this chart: every line through its turning points has been broken.');
   } catch (error) {
-    showMessage(`Could not find trend lines. ${describe(error)}`);
+    pane.showMessage(`Could not find trend lines. ${describe(error)}`);
   }
 }
 
@@ -320,6 +370,7 @@ const TOOL_KEYS: Record<string, Tool> = { v: 'select', t: 'trend', l: 'level', r
 
 window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).closest?.('input, textarea, select')) return;
+  const { drawings } = active;
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     drawings.undo();
@@ -329,6 +380,8 @@ window.addEventListener('keydown', (e) => {
     drawings.removeSelected();
   } else if (e.key === 'Escape') {
     drawings.setTool('select');
+  } else if (count === 4 && /^[1-4]$/.test(e.key)) {
+    activate(panes[Number(e.key) - 1]!);
   } else {
     const tool = TOOL_KEYS[e.key.toLowerCase()];
     if (!tool) return;
@@ -357,11 +410,11 @@ function renderWatchlist(): void {
       setText(last, quote ? price.format(quote.price) : 'No price');
       setText(change, quote ? `${signed(percent)}%` : '', direction(percent));
     });
-    const open = el('button', { type: 'button', className: 'row', onclick: () => void showStock(s) },
+    const open = el('button', { type: 'button', className: 'row', onclick: () => void active.open(s) },
       el('span', { className: 'name' }, el('strong', { textContent: s }), el('small', { textContent: stocks.get(s)?.name ?? '' })),
       el('span', { className: 'figures' }, last, change),
     );
-    if (s === symbol) open.setAttribute('aria-current', 'true');
+    if (s === active.symbol) open.setAttribute('aria-current', 'true');
     const remove = el('button', {
       type: 'button', className: 'remove', title: `Remove ${s} from watchlist`, textContent: '×',
       onclick: () => {
@@ -390,7 +443,7 @@ const notFound = (missing: string[]) => source.id === 'sample'
   : `No stock found for ${missing.join(', ')}. Only stocks on US exchanges are available.`;
 
 /** Adds stocks to the watchlist, and opens the chart if it is a single one. */
-async function addStocks(added: StockInfo[]): Promise<void> {
+async function addStocks(added: StockInfo[], pane = active): Promise<void> {
   added.forEach((s) => stocks.set(s.symbol, s));
   watchlist = [...new Set([...watchlist, ...added.map((s) => s.symbol)])];
   saved.saveWatchlist(watchlist);
@@ -398,7 +451,7 @@ async function addStocks(added: StockInfo[]): Promise<void> {
   renderWatchlist();
   await Promise.all([
     loadQuotes(added.map((s) => s.symbol)),
-    added.length === 1 ? showStock(added[0]!.symbol) : undefined,
+    added.length === 1 ? pane.open(added[0]!.symbol) : undefined,
   ]);
 }
 
@@ -423,7 +476,7 @@ const stockSearch = new StockSearch({
 
 function renderPositions(): void {
   refreshFigures.delete('positions');
-  $('add-position-button').textContent = `Add ${symbol} position`;
+  $('add-position-button').textContent = `Add ${active.symbol} position`;
   if (!positions.length) {
     $('positions').replaceChildren(el('p', { className: 'empty', textContent: 'Enter what you bought to track profit and loss.' }));
     return;
@@ -484,7 +537,8 @@ $<HTMLFormElement>('add-position').addEventListener('submit', async (e) => {
   const shares = Number(data.get('shares'));
   const buyPrice = Number(data.get('buyPrice'));
   if (!(shares > 0) || !(buyPrice > 0)) return;
-  const position = { id: crypto.randomUUID(), symbol, shares, buyPrice };
+  if (!active.symbol) return;
+  const position = { id: crypto.randomUUID(), symbol: active.symbol, shares, buyPrice };
   savePositions([...positions, position]);
   form.reset();
   if (!quotes.has(position.symbol)) await loadQuotes([position.symbol]).catch(() => {});
@@ -493,16 +547,32 @@ $<HTMLFormElement>('add-position').addEventListener('submit', async (e) => {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   palette = readPalette();
   methodPalette = readMethodPalette();
-  chart.applyTheme();
+  panes.forEach((p) => p.chart.applyTheme());
 });
 
-/** Loads the lists that belong to a price source and shows its first stock. */
+/** Brings back what the window showed last time. Charts that were never used stay empty. */
+function restoreLayout(): void {
+  const layout = saved.layout();
+  count = layout.count === 4 ? 4 : 1;
+  alike = layout.alike === true;
+  overlays = { ...defaultOverlays(), ...layout.overlays };
+  hidden.clear();
+  layout.hidden?.forEach((name) => hidden.add(name));
+  active = panes[layout.active ?? 0] ?? panes[0]!;
+  for (const pane of panes) {
+    const { symbol = '', range, method = null } = layout.charts?.[pane.place] ?? {};
+    pane.prepare(symbol, RANGES.find((r) => r.id === range)?.id ?? '4h', methodList.find(method));
+  }
+  if (!active.target) active.prepare(watchlist[0] ?? positions[0]?.symbol ?? source.starterSymbols[0] ?? '', '4h', null);
+  renderLayout();
+}
+
+/** Loads the lists that belong to a price source, and shows the charts used there last. */
 async function useSource(next: Source): Promise<void> {
   source = next;
   saved = savedFor(source.id);
   watchlist = saved.watchlist() ?? source.starterSymbols;
   positions = saved.positions();
-  symbol = '';
   quotes.clear();
   setText($('status'), '');
   stockSearch.clear();
@@ -512,11 +582,10 @@ async function useSource(next: Source): Promise<void> {
 
   const listed = [...new Set([...watchlist, ...positions.map((p) => p.symbol)])];
   await loadNames(listed);
-  renderWatchlist();
-  watchStocks();
-  const first = listed[0] ?? source.starterSymbols[0];
+  restoreLayout();
+  renderAll();
   await Promise.all([
-    first ? showStock(first) : undefined,
+    openCharts(),
     loadQuotes(listed).catch((error) => showMessage(`Could not load prices. ${describe(error)}`)),
   ]);
   if (source.warning) showMessage(source.warning);
@@ -582,25 +651,22 @@ const SAMPLE: Source = {
 
 /** Lets an assistant work with the app. So far only development builds pass on commands. */
 const runCommand = () => commandRunner(createCommands({
-  chart, drawings, methods,
-  state: () => ({
-    symbol, range, timeframe, chartId, watchlist, name: stocks.get(symbol)?.name ?? '', source: source.label,
-  }),
+  active: () => active,
+  shown,
+  state: () => ({ source: source.label, watchlist, alike: alike && count === 4 }),
+  stockName: (s) => stocks.get(s)?.name ?? '',
   quote: (s) => quotes.get(s),
-  open: async (nextSymbol, nextRange) => {
-    if (!stocks.has(nextSymbol)) await loadNames([nextSymbol]);
-    const problem = await showStock(nextSymbol, nextRange);
-    if (problem) throw new Error(problem);
-  },
-  addToWatchlist: async (stock) => {
-    await addStocks([stock]);
-    if (symbol !== stock.symbol) throw new Error(`${stock.symbol} is on the watchlist, but its chart could not be opened.`);
-  },
+  methodIds: methodList.ids,
+  method: (id) => methodList.find(id),
+  setLayout: async (next) => { if (next !== count) await setCount(next); },
+  setAlike,
+  addToWatchlist: (stock, pane) => addStocks([stock], pane),
 }));
 
 async function start(): Promise<void> {
+  renderLayout();
   renderTools();
-  await methods.load();
+  await methodList.load();
   let first: Source;
   try {
     first = await engine.start();

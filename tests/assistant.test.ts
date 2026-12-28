@@ -38,6 +38,7 @@ describe('assistant commands', () => {
     expect(check({ price: 'high' })).toThrow('must be a number');
     expect(check({ price: 1, color: 'blue' })).toThrow('red, green');
     expect(check({ price: 1, size: 2 })).toThrow('Unknown argument size');
+    expect(checkArguments({ arguments: { chart: { type: 'string', description: 'Chart', choices: ['1', '2'] } } }, { chart: 2 })).toEqual({ chart: '2' });
     expect(check([1])).toThrow('must be an object');
   });
 

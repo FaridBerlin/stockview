@@ -206,7 +206,15 @@ dialog .hint { margin-top: 10px; }
 .steps button { padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: none; }
 .steps button:not(:disabled):hover { background: var(--raised); }
 
-.chart-area {
+.charts {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.charts.four { grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); gap: 6px; }
+.pane {
+  container: pane / size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -215,14 +223,51 @@ dialog .hint { margin-top: 10px; }
   border-radius: 10px 10px 0 0;
   overflow: hidden;
 }
-.legend { padding: 12px 16px 8px; }
-.legend h2 { font-size: 20px; font-weight: 400; letter-spacing: -0.01em; }
+.four .pane { border-radius: 8px; }
+/* Drawn on top, because the chart covers everything below it. */
+.four .pane.active::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border: 2px solid var(--accent);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; padding: 12px 16px 8px; }
+.stock-title { flex: 1; min-width: 0; font-size: 20px; font-weight: 400; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .legend strong { font-weight: 750; }
-.legend h2 small { margin-left: 10px; font-size: 13px; letter-spacing: 0; color: var(--ink-soft); }
-.legend p { display: flex; flex-wrap: wrap; gap: 0 16px; min-height: 20px; color: var(--ink-soft); }
+.stock-title small { margin-left: 10px; font-size: 13px; letter-spacing: 0; color: var(--ink-soft); }
+.legend .price { display: flex; align-items: baseline; gap: 8px; font-size: 14px; font-weight: 600; }
+.legend .price strong { font-size: 20px; }
+/* Always one line, so the chart below never jumps. */
+.readout { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0 16px; height: 1.45em; overflow: hidden; color: var(--ink-soft); }
 .legend b { color: var(--ink); font-weight: 550; }
-#chart { position: relative; isolation: isolate; flex: 1; min-height: 0; transition: opacity 0.15s; }
-#chart.loading { opacity: 0.45; }
+.enlarge { display: none; width: 28px; height: 28px; margin-right: -6px; padding: 5px; border: 0; border-radius: 6px; background: none; color: var(--ink-soft); }
+.four .enlarge { display: block; }
+.enlarge:hover { background: var(--raised); color: var(--ink); }
+.enlarge svg { display: block; width: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.chart { position: relative; isolation: isolate; flex: 1; min-height: 0; transition: opacity 0.15s; }
+.chart.loading { opacity: 0.45; }
+
+/* A small chart keeps its room for the prices: the method shrinks to its newest setup. */
+@container pane (max-width: 760px) or (max-height: 520px) {
+  .legend { padding: 8px 12px 4px; }
+  .stock-title, .legend .price strong { font-size: 16px; }
+  .readout { gap: 0 10px; font-size: 13px; }
+  .method-panel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 16px; padding: 5px 36px 7px 12px; }
+  .method-panel h2 { font-size: 13px; }
+  .method-panel p + p { margin: 0; }
+  .method-panel header label, .method-panel .rules, .method-panel .history, .method-panel .steps { display: none; }
+  .method-panel section { display: contents; }
+  .method-panel h3 { margin: 0; font-weight: 500; }
+  .method-panel dl { gap: 14px; margin: 0; }
+  .method-panel dl div { display: flex; align-items: baseline; gap: 5px; }
+  .method-panel dd { font-size: 13px; }
+  .method-panel .remove { position: absolute; right: 6px; height: 20px; }
+  .message { inset: 62px 12px auto; }
+}
+
 .chart-text {
   position: absolute;
   z-index: 5;

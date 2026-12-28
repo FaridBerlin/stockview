@@ -5,15 +5,13 @@
  *
  * Nothing here can place orders, change the price source, or read keys or positions.
  */
-import type { DrawingTools } from './drawing-tools';
 import { engine } from './engine';
 import { formatMarketTime, parseMarketTime } from './market-time';
-import type { Methods } from './methods';
-import type { StockChart } from './chart';
+import type { Pane } from './pane';
 import { CANDLE_NAMES, RANGES } from './ranges';
 import {
-  DRAWING_COLORS, type Drawing, type DrawingColor, type Point, type Quote, type Range,
-  type StockInfo, type Timeframe,
+  DRAWING_COLORS, type Drawing, type DrawingColor, type MethodInfo, type Point, type Quote, type Range,
+  type StockInfo,
 } from './types';
 
 interface Argument {
@@ -31,16 +29,28 @@ interface Command {
   run(values: Values): unknown;
 }
 
+/** A command that works on one chart, which the user is looking at unless another is named. */
+interface ChartCommand extends Omit<Command, 'run'> {
+  /** Also works on a place without a stock. */
+  empty?: true;
+  run(values: Values, pane: Pane): unknown;
+}
+
 /** The parts of the app that commands work with. */
 export interface Controls {
-  chart: StockChart;
-  drawings: DrawingTools;
-  methods: Methods;
-  state(): { symbol: string; name: string; range: Range; timeframe: Timeframe; chartId: number; source: string; watchlist: string[] };
+  /** The chart in use. */
+  active(): Pane;
+  /** The visible charts: all four, or only the one in use. */
+  shown(): readonly Pane[];
+  state(): { source: string; watchlist: string[]; alike: boolean };
+  stockName(symbol: string): string;
   quote(symbol: string): Quote | undefined;
-  /** Opens a chart and waits until it is shown. Fails with a reason. */
-  open(symbol: string, range: Range): Promise<void>;
-  addToWatchlist(stock: StockInfo): Promise<void>;
+  methodIds: string[];
+  method(id: string): MethodInfo | null;
+  setLayout(charts: 1 | 4): Promise<void>;
+  /** Whether the four charts share one period and method. */
+  setAlike(on: boolean): Promise<void>;
+  addToWatchlist(stock: StockInfo, pane: Pane): Promise<void>;
 }
 
 const TIME = 'New York time, such as 2026-12-23 or 2026-12-23 10:30';
@@ -55,12 +65,37 @@ const corners: Record<string, Argument> = {
   color,
 };
 
+const PLACES = ['1', '2', '3', '4'] as const;
+const onChart: Argument = {
+  type: 'string', choices: PLACES, optional: true,
+  description: 'Which of four charts: 1 top left, 2 top right, 3 bottom left, 4 bottom right. Left out: the one in use.',
+};
+const onCharts: Argument = { ...onChart, choices: [...PLACES, 'all'], description: `${onChart.description} all means every visible chart.` };
+
 const REPLACED = 'Another chart was opened meanwhile. Try again.';
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 
 export function createCommands(app: Controls): Record<string, Command> {
-  const { chart, drawings, methods } = app;
+  const find = (place: unknown): Pane => {
+    if (place === undefined) return app.active();
+    const pane = app.shown().find((p) => p.place === Number(place) - 1);
+    if (!pane) throw new Error('Only one chart is visible. Use set_layout with 4 first, or leave out chart.');
+    return pane;
+  };
+
+  /** The charts that a new period or method is meant for. */
+  const several = async (place: unknown): Promise<readonly Pane[]> => {
+    if (place === 'all' || (place === undefined && app.state().alike)) return app.shown();
+    const pane = find(place);
+    if (app.state().alike) await app.setAlike(false);
+    return [pane];
+  };
+
+  const open = async (pane: Pane, symbol: string, range?: Range) => {
+    const problem = await pane.open(symbol, range);
+    if (problem) throw new Error(problem);
+  };
 
   /** Fails if another chart was opened while the engine was working. */
   const present = <T>(value: T | null): T => {
@@ -77,7 +112,7 @@ export function createCommands(app: Controls): Record<string, Command> {
   };
 
   /** The start or end of a period. A day without a time counts in full. */
-  const period = (values: Values): [number, number] => {
+  const period = ({ chart }: Pane, values: Values): [number, number] => {
     const [left, right] = chart.visibleTimes(0);
     const start = values.from === undefined ? left : parseMarketTime(String(values.from)).time;
     const end = values.to === undefined ? right : parseMarketTime(String(values.to));
@@ -86,20 +121,20 @@ export function createCommands(app: Controls): Record<string, Command> {
     return [start, last];
   };
 
-  const measure = async (values: Values) => {
-    const { chartId } = app.state();
-    const found = await engine.measure(chartId, ...period(values).map(Math.round) as [number, number]);
-    if (chartId !== app.state().chartId) throw new Error(REPLACED);
-    if (!found) throw new Error(`There are no candles in this period. The chart covers ${covers()}. For earlier dates, use set_range 6M.`);
+  const measure = async (pane: Pane, values: Values) => {
+    const { chartId } = pane;
+    const found = await engine.measure(chartId, ...period(pane, values).map(Math.round) as [number, number]);
+    if (chartId !== pane.chartId) throw new Error(REPLACED);
+    if (!found) throw new Error(`There are no candles in this period. The chart covers ${covers(pane)}. For earlier dates, use set_range 6M.`);
     return found;
   };
 
-  const covers = () => {
+  const covers = ({ chart }: Pane) => {
     const [first, last] = chart.period();
     return `${formatMarketTime(first)} to ${formatMarketTime(last)}`;
   };
 
-  const point = (time: unknown, price: unknown): Point =>
+  const point = ({ chart }: Pane, time: unknown, price: unknown): Point =>
     ({ time: chart.nearestTime(parseMarketTime(String(time)).time), price: cents(positive(price)) });
 
   const positive = (price: unknown): number => {
@@ -107,112 +142,110 @@ export function createCommands(app: Controls): Record<string, Command> {
     return Number(price);
   };
 
-  const add = (drawing: Drawing) => {
+  const add = ({ drawings }: Pane, drawing: Drawing) => {
     drawings.add([drawing]);
     return describeDrawing(drawing);
   };
   const base = (values: Values) => ({ id: crypto.randomUUID(), color: (values.color ?? 'black') as DrawingColor });
 
-  const state = () => {
-    const { symbol, name, range, timeframe, source, watchlist } = app.state();
-    const quote = app.quote(symbol);
+  const price = ({ symbol, chart }: Pane) => app.quote(symbol)?.price ?? chart.barAt(undefined)?.bar.close ?? null;
+
+  const state = (pane: Pane) => {
+    const { symbol, chart } = pane;
+    const { source, watchlist, alike } = app.state();
     const [left, right] = chart.visibleTimes(0);
+    const all = app.shown();
     return {
-      symbol, name, range,
-      candles: CANDLE_NAMES[timeframe],
-      price: quote?.price ?? chart.barAt(undefined)?.bar.close ?? null,
-      previous_close: quote?.previousClose ?? null,
-      visible_from: formatMarketTime(left),
-      visible_to: formatMarketTime(right),
-      chart_covers: covers(),
-      method: methods.currentId,
-      drawings: drawings.count,
+      symbol: symbol || null, name: app.stockName(symbol), range: pane.range,
+      candles: CANDLE_NAMES[pane.timeframe],
+      price: price(pane),
+      previous_close: app.quote(symbol)?.previousClose ?? null,
+      ...(symbol ? { visible_from: formatMarketTime(left), visible_to: formatMarketTime(right), chart_covers: covers(pane) } : {}),
+      method: pane.methods.currentId,
+      drawings: pane.drawings.count,
       price_source: source,
       prices_are_invented: source === 'Sample data',
       watchlist,
+      visible_charts: all.length,
+      ...(all.length === 1 ? {} : {
+        chart: pane.place + 1,
+        chart_in_use: app.active().place + 1,
+        same_period_and_method: alike,
+        charts: all.map((p) => ({
+          chart: p.place + 1, symbol: p.symbol || null, price: price(p), range: p.range, method: p.methods.currentId,
+        })),
+      }),
     };
   };
 
-  return {
+  const methodReport = (pane: Pane) => {
+    const shown = pane.methods.report();
+    if (!shown) return { symbol: pane.symbol, method: null };
+    const { info, result } = shown;
+    const newest = result.setups.at(-1);
+    return {
+      symbol: pane.symbol,
+      method: info.id,
+      name: info.name,
+      range: pane.range,
+      candles: CANDLE_NAMES[pane.timeframe],
+      idea: info.idea,
+      enter: info.entry,
+      leave: info.exit,
+      newest_setup: newest
+        ? {
+          side: newest.side, time: formatMarketTime(newest.time), entry: cents(newest.entry), stop: cents(newest.stop),
+          target: newest.target === null ? null : cents(newest.target), outcome: newest.outcome,
+          until: formatMarketTime(newest.until), result_in_risks: cents(newest.result),
+        } : null,
+      closed_setups: result.summary.closed,
+      closed_with_profit: result.summary.won,
+      average_result_in_risks: cents(result.summary.average),
+    };
+  };
+
+  const chartCommands: Record<string, ChartCommand> = {
     get_state: {
-      description: 'Shows which stock, range, candles, period and trading method the chart shows now, and the latest price.',
+      description: 'Shows which stock, range, candles, period and trading method a chart shows now, and the latest price. With four charts, it also lists them all.',
       arguments: {},
-      run: state,
-    },
-    search_stocks: {
-      description: 'Finds stocks by company name or symbol, best match first.',
-      arguments: { query: { type: 'string', description: 'Part of a name or symbol, such as broadcom' } },
-      run: ({ query }) => engine.search(String(query)),
+      empty: true,
+      run: (_, pane) => state(pane),
     },
     open_stock: {
-      description: 'Shows the chart of a stock.',
+      description: 'Shows a stock on a chart.',
       arguments: { symbol: { type: 'string', description: 'Exact symbol, such as AVGO' } },
-      run: async ({ symbol }) => {
-        const stock = await findStock(String(symbol));
-        await app.open(stock.symbol, app.state().range);
-        return state();
+      empty: true,
+      run: async ({ symbol }, pane) => {
+        await open(pane, (await findStock(String(symbol))).symbol);
+        return state(pane);
       },
     },
     add_to_watchlist: {
       description: 'Adds a stock to the watchlist and shows its chart.',
       arguments: { symbol: { type: 'string', description: 'Exact symbol, such as AVGO' } },
-      run: async ({ symbol }) => {
-        await app.addToWatchlist(await findStock(String(symbol)));
-        return state();
-      },
-    },
-    set_range: {
-      description: 'Shows the last hour, 4 or 8 hours, trading day, week or 6 months. Hours count only while the market is open. The app picks fitting candles.',
-      arguments: { range: { type: 'string', description: 'How much time to show', choices: RANGES.map((r) => r.id) } },
-      run: async ({ range }) => {
-        await app.open(app.state().symbol, range as Range);
-        return state();
+      empty: true,
+      run: async ({ symbol }, pane) => {
+        const stock = await findStock(String(symbol));
+        await app.addToWatchlist(stock, pane);
+        if (pane.symbol !== stock.symbol) throw new Error(`${stock.symbol} is on the watchlist, but its chart could not be opened.`);
+        return state(pane);
       },
     },
     show_period: {
       description: 'Scrolls and zooms the chart to a period. For periods that chart_covers in get_state leaves out, use set_range 6M first.',
       arguments: { from: { ...from, optional: undefined }, to },
-      run: async (values) => {
-        await chart.showPeriod(...period(values));
-        return state();
-      },
-    },
-    show_method: {
-      description: 'Shows a trading method on the chart, with its newest entry, stop and target. Switches to a range that suits it.',
-      arguments: { method: { type: 'string', description: 'The method, or none to hide it', choices: ['none', ...methods.ids] } },
-      run: async ({ method }) => {
-        await methods.show(method === 'none' ? null : String(method));
-        const shown = methods.report();
-        if (!shown) return { method: null };
-        const { info, result } = shown;
-        const newest = result.setups.at(-1);
-        return {
-          method: info.id,
-          name: info.name,
-          range: app.state().range,
-          candles: CANDLE_NAMES[app.state().timeframe],
-          idea: info.idea,
-          enter: info.entry,
-          leave: info.exit,
-          newest_setup: newest
-            ? {
-              side: newest.side, time: formatMarketTime(newest.time), entry: cents(newest.entry), stop: cents(newest.stop),
-              target: newest.target === null ? null : cents(newest.target), outcome: newest.outcome,
-              until: formatMarketTime(newest.until), result_in_risks: cents(newest.result),
-            } : null,
-          closed_setups: result.summary.closed,
-          closed_with_profit: result.summary.won,
-          average_result_in_risks: cents(result.summary.average),
-        };
+      run: async (values, pane) => {
+        await pane.chart.showPeriod(...period(pane, values));
+        return state(pane);
       },
     },
     measure: {
       description: 'Measures a period: highest and lowest price and when they happened, change, range and average volume.',
       arguments: { from, to },
-      run: async (values) => {
-        const m = await measure(values);
+      run: async (values, pane) => {
+        const m = await measure(pane, values);
         return {
-          symbol: app.state().symbol,
+          symbol: pane.symbol,
           from: formatMarketTime(m.firstTime), to: formatMarketTime(m.lastTime), candles: m.bars,
           open: cents(m.open), close: cents(m.close), change: cents(m.change), change_percent: cents(m.changePercent),
           high: cents(m.high), high_time: formatMarketTime(m.highTime), low: cents(m.low), low_time: formatMarketTime(m.lowTime),
@@ -223,22 +256,21 @@ export function createCommands(app: Controls): Record<string, Command> {
     mark_high_and_low: {
       description: 'Measures a period and draws a red line at its highest price and a green line at its lowest price.',
       arguments: { from, to },
-      run: async (values) => {
-        const m = await measure(values);
+      run: async (values, pane) => {
+        const m = await measure(pane, values);
         const level = (kind: 'High' | 'Low', price: number, time: number): Drawing => ({
           id: crypto.randomUUID(), kind: 'level', price: cents(price),
-          color: kind === 'High' ? 'red' : 'green', note: `${kind}, ${chart.formatBarTime(time)}`,
+          color: kind === 'High' ? 'red' : 'green', note: `${kind}, ${pane.chart.formatBarTime(time)}`,
         });
         const added = [level('High', m.high, m.highTime), level('Low', m.low, m.lowTime)];
-        drawings.add(added);
+        pane.drawings.add(added);
         return added.map(describeDrawing);
       },
     },
     get_levels: {
       description: 'Calculates support and resistance prices and trend lines for the chart, without drawing them.',
       arguments: {},
-      run: async () => {
-        const { chartId } = app.state();
+      run: async (_, { chartId }) => {
         const [levels, lines] = await Promise.all([engine.findLevels(chartId), engine.findTrendLines(chartId)]);
         return {
           levels: present(levels),
@@ -252,16 +284,16 @@ export function createCommands(app: Controls): Record<string, Command> {
     draw_levels: {
       description: 'Draws the calculated support and resistance prices, in place of those drawn before.',
       arguments: {},
-      run: async () => {
-        drawings.showLevels(present(await engine.findLevels(app.state().chartId)));
+      run: async (_, { chartId, drawings }) => {
+        drawings.showLevels(present(await engine.findLevels(chartId)));
         return drawings.list().filter((d) => d.kind === 'level' && d.found).map(describeDrawing);
       },
     },
     draw_trend_lines: {
       description: 'Draws the calculated trend lines, in place of those drawn before.',
       arguments: {},
-      run: async () => {
-        drawings.showTrendLines(present(await engine.findTrendLines(app.state().chartId)));
+      run: async (_, { chartId, drawings }) => {
+        drawings.showTrendLines(present(await engine.findTrendLines(chartId)));
         return drawings.list().filter((d) => d.kind === 'trend' && d.found).map(describeDrawing);
       },
     },
@@ -271,19 +303,19 @@ export function createCommands(app: Controls): Record<string, Command> {
         price: { type: 'number', description: 'The price' }, color,
         note: { type: 'string', description: 'Short text above the line', optional: true },
       },
-      run: (v) => add({
+      run: (v, pane) => add(pane, {
         ...base(v), kind: 'level', price: cents(positive(v.price)), ...(v.note === undefined ? {} : { note: String(v.note).slice(0, 80) }),
       }),
     },
     draw_line: {
       description: 'Draws a straight line between two points.',
       arguments: corners,
-      run: (v) => add({ ...base(v), kind: 'trend', a: point(v.from_time, v.from_price), b: point(v.to_time, v.to_price) }),
+      run: (v, pane) => add(pane, { ...base(v), kind: 'trend', a: point(pane, v.from_time, v.from_price), b: point(pane, v.to_time, v.to_price) }),
     },
     draw_box: {
       description: 'Draws a box between two opposite corners.',
       arguments: corners,
-      run: (v) => add({ ...base(v), kind: 'rect', a: point(v.from_time, v.from_price), b: point(v.to_time, v.to_price) }),
+      run: (v, pane) => add(pane, { ...base(v), kind: 'rect', a: point(pane, v.from_time, v.from_price), b: point(pane, v.to_time, v.to_price) }),
     },
     draw_text: {
       description: 'Writes a short text on the chart.',
@@ -293,17 +325,17 @@ export function createCommands(app: Controls): Record<string, Command> {
         price: { type: 'number', description: 'The price at its height' },
         color,
       },
-      run: (v) => add({ ...base(v), kind: 'text', text: String(v.text).slice(0, 80), at: point(v.time, v.price) }),
+      run: (v, pane) => add(pane, { ...base(v), kind: 'text', text: String(v.text).slice(0, 80), at: point(pane, v.time, v.price) }),
     },
     list_drawings: {
       description: 'Lists the drawings on this stock, with their ids.',
       arguments: {},
-      run: () => drawings.list().map(describeDrawing),
+      run: (_, { drawings }) => drawings.list().map(describeDrawing),
     },
     remove_drawing: {
       description: 'Removes one drawing.',
       arguments: { id: { type: 'string', description: 'Its id from list_drawings' } },
-      run: ({ id }) => {
+      run: ({ id }, { drawings }) => {
         if (!drawings.remove(String(id))) throw new Error('There is no drawing with this id on this stock.');
         return { drawings: drawings.count };
       },
@@ -311,7 +343,7 @@ export function createCommands(app: Controls): Record<string, Command> {
     remove_all_drawings: {
       description: 'Removes every drawing on this stock, including those the user made. undo brings them back.',
       arguments: {},
-      run: () => {
+      run: (_, { drawings }) => {
         drawings.clear();
         return { drawings: drawings.count };
       },
@@ -319,12 +351,61 @@ export function createCommands(app: Controls): Record<string, Command> {
     undo: {
       description: 'Takes back the last change to the drawings.',
       arguments: {},
-      run: () => {
+      run: (_, { drawings }) => {
         if (!drawings.canUndo) throw new Error('There is nothing to undo.');
         drawings.undo();
         return { drawings: drawings.count };
       },
     },
+  };
+
+  return {
+    search_stocks: {
+      description: 'Finds stocks by company name or symbol, best match first.',
+      arguments: { query: { type: 'string', description: 'Part of a name or symbol, such as broadcom' } },
+      run: ({ query }) => engine.search(String(query)),
+    },
+    set_layout: {
+      description: 'Shows one chart alone, or four charts side by side, each with its own stock. Going back to one keeps the chart in use.',
+      arguments: {
+        charts: { type: 'string', description: 'How many charts to show', choices: ['1', '4'] },
+        same_period_and_method: {
+          type: 'string', description: 'With four charts, whether a new period or method changes all of them. Left out: as before.', choices: ['yes', 'no'], optional: true,
+        },
+      },
+      run: async ({ charts, same_period_and_method: alike }) => {
+        await app.setLayout(charts === '4' ? 4 : 1);
+        if (alike) await app.setAlike(alike === 'yes');
+        return state(app.active());
+      },
+    },
+    set_range: {
+      description: 'Shows the last hour, 4 or 8 hours, trading day, week or 6 months. Hours count only while the market is open. The app picks fitting candles.',
+      arguments: { range: { type: 'string', description: 'How much time to show', choices: RANGES.map((r) => r.id) }, chart: onCharts },
+      run: async ({ range, chart }) => {
+        const panes = await several(chart);
+        await Promise.all(panes.map((p) => open(p, p.target, range as Range)));
+        return state(chart === undefined || chart === 'all' ? app.active() : panes[0]!);
+      },
+    },
+    show_method: {
+      description: 'Shows a trading method on a chart, with its newest entry, stop and target. Switches to a range that suits it.',
+      arguments: { method: { type: 'string', description: 'The method, or none to hide it', choices: ['none', ...app.methodIds] }, chart: onCharts },
+      run: async ({ method, chart }) => {
+        const panes = await several(chart);
+        await Promise.all(panes.map((p) => p.methods.show(app.method(String(method)))));
+        return panes.length === 1 ? methodReport(panes[0]!) : panes.map(methodReport);
+      },
+    },
+    ...Object.fromEntries(Object.entries(chartCommands).map(([name, command]): [string, Command] => [name, {
+      description: command.description,
+      arguments: { ...command.arguments, chart: onChart },
+      run: ({ chart, ...values }) => {
+        const pane = find(chart);
+        if (!pane.symbol && !command.empty) throw new Error('This chart shows no stock. Use open_stock first.');
+        return command.run(values, pane);
+      },
+    }])),
   };
 }
 
@@ -366,7 +447,8 @@ export function checkArguments(command: Pick<Command, 'arguments'>, given: unkno
   }
   const values: Values = {};
   for (const [key, argument] of Object.entries(command.arguments)) {
-    const value = input[key];
+    // Models may also send a choice such as 4 as a number.
+    const value = argument.choices && typeof input[key] === 'number' ? String(input[key]) : input[key];
     if (value === undefined || value === null || value === '') {
       if (!argument.optional) throw new Error(`${key} is missing: ${argument.description}`);
       continue;

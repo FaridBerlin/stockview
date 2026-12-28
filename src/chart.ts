@@ -38,6 +38,8 @@ export class StockChart {
       crosshair: { mode: 0 },
       timeScale: {
         rightOffset: 8,
+        // A chart keeps showing the same period when it gets smaller or larger.
+        lockVisibleTimeRangeOnResize: true,
         tickMarkFormatter: (time: Time, type: TickMarkType) => {
           const t = time as number;
           if (type === TickMarkType.Year) return formatYear(t);
@@ -106,6 +108,7 @@ export class StockChart {
     this.overlays.sma50.setData(toLine(sma50));
     this.overlays.vwap.setData(toLine(vwap));
     this.candles.priceScale().applyOptions({ autoScale: true });
+    if (!bars.length) return;
     const first = bars.findIndex((b) => b.time >= (from ?? 0));
     const count = bars.length - Math.max(first, 0);
     // On the right is room for new candles.

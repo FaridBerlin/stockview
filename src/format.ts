@@ -8,3 +8,5 @@ export const signed = (n: number, digits = 2) => {
 };
 
 export const direction = (n: number) => (n < 0 ? 'down' : 'up');
+
+export const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
