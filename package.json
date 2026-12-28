@@ -1,6 +1,6 @@
 {
   "name": "stock-view",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "A simple, stocks-only charting app",
   "scripts": {
     "test": "vitest run && cargo test --workspace",

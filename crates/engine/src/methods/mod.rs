@@ -186,7 +186,7 @@ impl Method {
         let finished = bars.iter().rposition(|b| bar_end(timeframe, b.time) <= now).map_or(0, |i| i + 1);
         let bars: &[Bar] = &bars[..finished];
         let rules::Plan { lines, entries, leave } = rules::plan(self, bars);
-        let setups = trades::follow(bars, &entries, (info.style == Style::Day).then_some(timeframe), &*leave);
+        let setups = trades::follow(bars, &entries, (info.style == Style::Day).then_some(now), &*leave);
         Some(MethodResult {
             lines,
             summary: Summary::of(&setups),

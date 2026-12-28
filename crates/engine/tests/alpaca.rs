@@ -9,7 +9,9 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stock_view_engine::{Alpaca, AlpacaOptions, Changes, Credentials, Feed, FeedError, Timeframe};
+use stock_view_engine::{
+    Alpaca, AlpacaOptions, Changes, Chart, Credentials, Feed, FeedError, Method, Outcome, Timeframe,
+};
 use tungstenite::{Message, WebSocket};
 
 /// Wednesday, 23 December 2026, 11:47 in New York.
@@ -33,6 +35,7 @@ fn answer(path: &str) -> (u16, Value) {
                 { "symbol": "AAPL", "name": "Apple Inc. Common Stock", "status": "active" },
                 { "symbol": "AAP", "name": "Advance Auto Parts", "status": "active" },
                 { "symbol": "GAP", "name": "Gap, Inc.", "status": "active" },
+                { "symbol": "BE", "name": "Bloom Energy", "status": "active" },
                 { "symbol": "APPLF", "name": "Apple Over The Counter", "status": "active", "exchange": "OTC" },
             ]),
         ),
@@ -57,6 +60,20 @@ fn answer(path: &str) -> (u16, Value) {
                 )
             }
         }
+        // 24 December, when trading ended at 13:00 but went on after hours.
+        "/v2/stocks/bars" if has("symbols=BE") && has("feed=sip") => (
+            200,
+            json!({ "bars": { "BE": [
+                bar("2026-12-24T14:30:00Z", 100.0),
+                bar("2026-12-24T14:35:00Z", 100.0),
+                bar("2026-12-24T14:40:00Z", 100.0),
+                bar("2026-12-24T16:05:00Z", 97.0),
+                bar("2026-12-24T17:55:00Z", 96.0),
+                bar("2026-12-24T18:00:00Z", 93.0),
+                bar("2026-12-24T20:55:00Z", 92.0),
+            ]}, "next_page_token": null }),
+        ),
+        "/v2/stocks/bars" if has("symbols=BE") => (200, json!({ "bars": {}, "next_page_token": null })),
         "/v2/stocks/bars" if has("feed=sip") => (
             200,
             json!({ "bars": { "AAPL": [
@@ -209,6 +226,23 @@ fn joins_older_and_live_prices_into_one_chart() {
     assert_eq!(closes(Timeframe::Day), [100.0, 101.0, 103.0, 105.0]);
     assert_eq!(feed.history("NOPE", Timeframe::Day), Err(FeedError::UnknownSymbol("NOPE".into())));
     assert_eq!(feed.history("AAP", Timeframe::Hour), Err(FeedError::NoPrices("AAP".into())));
+}
+
+#[test]
+fn ignores_trading_after_an_early_close() {
+    // Monday, 28 December 2026, 8:00 in New York.
+    let monday = || 1_798_462_800;
+    let options = AlpacaOptions { clock: monday, ..start().0 };
+    let feed = Alpaca::connect(credentials("right"), options).unwrap();
+    let bars = feed.history("BE", Timeframe::FiveMinutes).unwrap();
+    assert_eq!(bars.last().unwrap().close, 96.0);
+
+    let chart = Chart::new(Timeframe::FiveMinutes, &bars);
+    let result = Method::OpeningRange.apply(&chart, monday()).unwrap();
+    let setup = &result.setups[0];
+    assert_eq!((setup.entry, setup.stop, setup.outcome), (97.0, 101.0, Outcome::DayEnd));
+    assert_eq!(setup.result, 0.25);
+    assert_eq!(result.summary.closed, 1);
 }
 
 #[test]

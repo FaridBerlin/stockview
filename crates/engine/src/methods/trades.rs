@@ -1,8 +1,8 @@
 use serde::Serialize;
 
 use crate::{
-    Bar, Timeframe,
-    session::{SESSION_SECONDS, bar_end, date_of, open_of},
+    Bar,
+    session::{close_of, date_of},
 };
 
 /// Entries with a smaller distance to the stop than this share of the price are skipped.
@@ -86,15 +86,15 @@ impl Summary {
     }
 }
 
-/// Follows each entry until it is closed. Only one position is held at a time. With `day_trading`
-/// set to the length of the bars, positions are closed when the trading day ends.
+/// Follows each entry until it is closed. Only one position is held at a time. Day trades
+/// are closed when the trading day ends, for which `day_trading` gives the current time.
 ///
 /// When a bar reaches both the stop and the target, the stop counts, because the bar does not
 /// show which came first. When the price jumps past the stop, the worse price counts.
 pub fn follow(
     bars: &[Bar],
     entries: &[Entry],
-    day_trading: Option<Timeframe>,
+    day_trading: Option<i64>,
     leave: &dyn Fn(usize, Side) -> bool,
 ) -> Vec<Setup> {
     let mut setups = Vec::new();
@@ -109,9 +109,9 @@ pub fn follow(
         }
         let day = date_of(start.time);
         let ends_day = |i: usize| {
-            day_trading.is_some_and(|timeframe| match bars.get(i + 1) {
+            day_trading.is_some_and(|now| match bars.get(i + 1) {
                 Some(next) => date_of(next.time) != day,
-                None => bar_end(timeframe, bars[i].time) >= open_of(day) + SESSION_SECONDS,
+                None => now >= close_of(day),
             })
         };
         if ends_day(entry.bar) {
@@ -185,7 +185,7 @@ mod tests {
     const START: (f64, f64, f64, f64) = (99.0, 100.0, 99.0, 100.0);
 
     fn one(prices: &[(f64, f64, f64, f64)], entry: Entry) -> (Outcome, f64) {
-        let setups = follow(&bars(21, prices), &[entry], Some(Timeframe::FiveMinutes), &|_, _| false);
+        let setups = follow(&bars(21, prices), &[entry], Some(open(21)), &|_, _| false);
         assert_eq!(setups.len(), 1);
         (setups[0].outcome, setups[0].result)
     }
@@ -216,28 +216,32 @@ mod tests {
     fn day_trades_end_with_the_day() {
         let mut two_days = bars(21, &[START, (100.0, 102.0, 99.0, 101.0)]);
         two_days.extend(bars(22, &[(101.0, 110.0, 101.0, 109.0)]));
-        let day = follow(&two_days, &[BUY], Some(Timeframe::FiveMinutes), &|_, _| false);
+        let day = follow(&two_days, &[BUY], Some(open(21)), &|_, _| false);
         assert_eq!((day[0].outcome, day[0].result), (Outcome::DayEnd, 0.5));
         let swing = follow(&two_days, &[BUY], None, &|_, _| false);
         assert_eq!(swing[0].outcome, Outcome::Target);
     }
 
     #[test]
-    fn the_last_bar_of_the_session_ends_the_day() {
-        let mut bars = bars(21, &[START, (100.0, 102.0, 99.0, 101.0)]);
-        bars[1].time = open(21) + SESSION_SECONDS - 300;
-        let setups = follow(&bars, &[BUY], Some(Timeframe::FiveMinutes), &|_, _| false);
-        assert_eq!(setups[0].outcome, Outcome::DayEnd);
+    fn day_trades_end_when_the_market_closes() {
+        // Nobody traded this stock in the last hours, so there is no bar right before the close.
+        let outcome = |day, now| {
+            let bars = bars(day, &[START, (100.0, 102.0, 99.0, 101.0)]);
+            follow(&bars, &[BUY], Some(now), &|_, _| false)[0].outcome
+        };
+        let hours = |day, hours: f64| open(day) + (hours * 3600.0) as i64;
+        assert_eq!(outcome(21, hours(21, 6.4)), Outcome::Open);
+        assert_eq!(outcome(21, hours(21, 6.5)), Outcome::DayEnd);
+        // 24 December ends at 13:00.
+        assert_eq!(outcome(24, hours(24, 3.4)), Outcome::Open);
+        assert_eq!(outcome(24, hours(24, 3.5)), Outcome::DayEnd);
     }
 
     #[test]
     fn holds_one_position_at_a_time() {
         let prices = [START, START, (100.0, 105.0, 99.0, 104.0), START];
         let entries = [BUY, Entry { bar: 1, ..BUY }, Entry { bar: 3, ..BUY }];
-        assert_eq!(
-            follow(&bars(21, &prices), &entries, Some(Timeframe::FiveMinutes), &|_, _| false).len(),
-            2
-        );
+        assert_eq!(follow(&bars(21, &prices), &entries, Some(open(21)), &|_, _| false).len(), 2);
     }
 
     #[test]

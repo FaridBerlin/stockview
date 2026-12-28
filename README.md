@@ -30,7 +30,7 @@ What the free plan includes:
 - Live trades from one exchange, IEX, for 30 stocks at a time. Further stocks are refreshed every 15 seconds. Live volume is therefore lower than the full market's.
 - One connection at a time, so other apps that use the same live prices get in the way.
 
-Only regular trading hours are shown, 9:30 to 16:00 in New York.
+Only regular trading hours are shown, 9:30 to 16:00 in New York. On the few days when the market closes early, that is until 13:00.
 
 ## Run it from source
 
