@@ -26,6 +26,11 @@ pub enum Method {
     Breakout,
     AverageCross,
     DipBuying,
+    PivotPoints,
+    Macd,
+    Ichimoku,
+    Fibonacci,
+    SupportResistance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -35,6 +40,8 @@ pub enum Style {
     Day,
     /// Positions are held for days or weeks.
     Swing,
+    /// Works either way. On intraday candles, positions are closed before the market closes.
+    Both,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,12 +66,16 @@ pub enum Look {
     Fast,
     Slow,
     Edge,
+    /// The space between the two lines with this look is shaded.
+    Cloud,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MethodLine {
     pub name: &'static str,
     pub look: Look,
+    /// Whether the values are not prices, so that the line needs its own place below the chart.
+    pub own_scale: bool,
     /// Separate pieces, for lines that start anew every day.
     pub pieces: Vec<Vec<LinePoint>>,
 }
@@ -81,9 +92,10 @@ pub struct MethodResult {
 
 const DAY: &[Timeframe] = &[Timeframe::FiveMinutes, Timeframe::FifteenMinutes];
 const SWING: &[Timeframe] = &[Timeframe::Day];
+const BOTH: &[Timeframe] = &[Timeframe::Day, Timeframe::FiveMinutes, Timeframe::FifteenMinutes];
 
 impl Method {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 15] = [
         Self::OpeningRange,
         Self::Vwap,
         Self::Gap,
@@ -94,6 +106,11 @@ impl Method {
         Self::Breakout,
         Self::AverageCross,
         Self::DipBuying,
+        Self::PivotPoints,
+        Self::Macd,
+        Self::Ichimoku,
+        Self::Fibonacci,
+        Self::SupportResistance,
     ];
 
     pub fn info(self) -> MethodInfo {
@@ -168,8 +185,47 @@ impl Method {
                 "The price is above its 200-day average and the 2-day RSI falls below 10.",
                 "Sell on a close above the 5-day average. Stop at three times the average daily range.",
             ),
+            Self::PivotPoints => (
+                "Pivot points",
+                Style::Day,
+                "Yesterday's high, low and close give today's pivot (P), with resistance above it (R1, R2) and support below it (S1, S2). Many day traders watch the same levels.",
+                "After at least three closes on one side of a level, a candle touches it and closes back on that side.",
+                "Target at the next level. Stop half an average candle behind the level and the candle. Skipped if the target is closer than the stop.",
+            ),
+            Self::Macd => (
+                "MACD",
+                Style::Swing,
+                "MACD is the 12-day average less the 26-day average. It shows whether a move gains or loses strength.",
+                "The price is above its 200-day average. MACD is below zero, so there was a dip, and crosses above its signal line.",
+                "Sell when MACD crosses back below the signal line. Stop at three times the average daily range.",
+            ),
+            Self::Ichimoku => (
+                "Ichimoku cloud",
+                Style::Swing,
+                "The cloud shows support from past highs and lows. A price above it means an uptrend.",
+                "The price is above the cloud and closed below the base line in the last ten days. It then closes back above the conversion line.",
+                "Stop below the low of the last five candles. Target at twice the risk.",
+            ),
+            Self::Fibonacci => (
+                "Fibonacci",
+                Style::Both,
+                "After a strong move, the price often gives back part of it before it goes on. Many traders wait for it between the 50% and 61.8% levels.",
+                "After a rise, a candle dips below the 50% level and closes back above it. The other way round after a fall (short). One per move.",
+                "Stop at the 78.6% level. Target at the end of the earlier move.",
+            ),
+            Self::SupportResistance => (
+                "Support & resistance",
+                Style::Both,
+                "Prices where the stock turned at least twice before often stop it again.",
+                "After at least three closes above a support, a candle touches it and closes back above it (buy). The other way round at a resistance (short).",
+                "Stop half an average candle behind the level and the candle. Target at twice the risk.",
+            ),
         };
-        let timeframes = if style == Style::Day { DAY } else { SWING };
+        let timeframes = match style {
+            Style::Day => DAY,
+            Style::Swing => SWING,
+            Style::Both => BOTH,
+        };
         let uses_volume = matches!(self, Self::Vwap | Self::Scalping | Self::Momentum);
         MethodInfo { id: self, name, style, uses_volume, timeframes, idea, entry, exit }
     }
@@ -186,7 +242,7 @@ impl Method {
         let finished = bars.iter().rposition(|b| bar_end(timeframe, b.time) <= now).map_or(0, |i| i + 1);
         let bars: &[Bar] = &bars[..finished];
         let rules::Plan { lines, entries, leave } = rules::plan(self, bars);
-        let setups = trades::follow(bars, &entries, (info.style == Style::Day).then_some(now), &*leave);
+        let setups = trades::follow(bars, &entries, (timeframe != Timeframe::Day).then_some(now), &*leave);
         Some(MethodResult {
             lines,
             summary: Summary::of(&setups),

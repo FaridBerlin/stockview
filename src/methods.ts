@@ -9,9 +9,9 @@ import type { MethodInfo, MethodResult, Setup, Timeframe } from './types';
 /** How often finished candles are looked for when no new one starts, such as after the close. */
 const REFRESH_INTERVAL = 15_000;
 
-const GROUPS = [['day', 'Day trading'], ['swing', 'Week trading']] as const;
+const GROUPS = [['day', 'Day trading'], ['swing', 'Week trading'], ['both', 'Day or week trading']] as const;
 
-const cssClass = { fast: 'sma20', slow: 'sma50', edge: 'edge' } as const;
+const cssClass = { fast: 'sma20', slow: 'sma50', edge: 'edge', cloud: 'cloud' } as const;
 
 function outcomeText({ outcome, result }: Setup): string {
   const size = `${signed(result, 1)} times the risk`;

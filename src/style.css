@@ -97,6 +97,7 @@ button:disabled { cursor: default; opacity: 0.4; }
 .swatch.sma20 { color: var(--sma20); }
 .swatch.sma50 { color: var(--sma50); }
 .swatch.vwap, .swatch.edge { color: var(--vwap); border-top-style: dashed; }
+.swatch.cloud { color: var(--ink-soft); }
 
 .status { margin-left: auto; font-size: 13px; color: var(--down); }
 .source {
@@ -169,9 +170,9 @@ dialog .hint { margin-top: 10px; }
 .colors .black { color: var(--ink); }
 
 .methods { display: flex; flex-direction: column; gap: 1px; border-top: 1px solid var(--line); }
-.methods h2 { margin: 12px 0 4px; padding: 0 10px; font-size: 13px; font-weight: 700; }
+.methods h2 { margin: 8px 0 2px; padding: 0 10px; font-size: 13px; font-weight: 700; }
 .methods button {
-  padding: 5px 10px;
+  padding: 4px 10px;
   border: 0;
   border-radius: 6px;
   background: none;

@@ -47,6 +47,7 @@ const readMethodPalette = (): MethodPalette => ({
   fast: cssVar('--sma20'),
   slow: cssVar('--sma50'),
   edge: cssVar('--vwap'),
+  cloud: cssVar('--ink-soft'),
   good: cssVar('--draw-green'),
   bad: cssVar('--draw-red'),
   ink: cssVar('--ink'),
@@ -593,7 +594,7 @@ $<HTMLFormElement>('add-position').addEventListener('submit', async (e) => {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   palette = readPalette();
   methodPalette = readMethodPalette();
-  panes.forEach((p) => p.chart.applyTheme());
+  panes.forEach((p) => { p.chart.applyTheme(); p.methods.renderPanel(); });
 });
 
 /** Brings back what the window showed last time. Charts that were never used stay empty. */
