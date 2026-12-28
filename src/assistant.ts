@@ -10,9 +10,10 @@ import { engine } from './engine';
 import { formatMarketTime, parseMarketTime } from './market-time';
 import type { Methods } from './methods';
 import type { StockChart } from './chart';
+import { CANDLE_NAMES, RANGES } from './ranges';
 import {
-  DRAWING_COLORS, TIMEFRAMES, type Drawing, type DrawingColor, type Point, type Quote, type StockInfo,
-  type Timeframe,
+  DRAWING_COLORS, type Drawing, type DrawingColor, type Point, type Quote, type Range,
+  type StockInfo, type Timeframe,
 } from './types';
 
 interface Argument {
@@ -35,10 +36,10 @@ export interface Controls {
   chart: StockChart;
   drawings: DrawingTools;
   methods: Methods;
-  state(): { symbol: string; name: string; timeframe: Timeframe; chartId: number; source: string; watchlist: string[] };
+  state(): { symbol: string; name: string; range: Range; timeframe: Timeframe; chartId: number; source: string; watchlist: string[] };
   quote(symbol: string): Quote | undefined;
   /** Opens a chart and waits until it is shown. Fails with a reason. */
-  open(symbol: string, timeframe: Timeframe): Promise<void>;
+  open(symbol: string, range: Range): Promise<void>;
   addToWatchlist(stock: StockInfo): Promise<void>;
 }
 
@@ -77,7 +78,7 @@ export function createCommands(app: Controls): Record<string, Command> {
 
   /** The start or end of a period. A day without a time counts in full. */
   const period = (values: Values): [number, number] => {
-    const [left, right] = chart.visibleTimes();
+    const [left, right] = chart.visibleTimes(0);
     const start = values.from === undefined ? left : parseMarketTime(String(values.from)).time;
     const end = values.to === undefined ? right : parseMarketTime(String(values.to));
     const last = typeof end === 'number' ? end : end.wholeDay ? end.time + 86_399 : end.time;
@@ -89,7 +90,7 @@ export function createCommands(app: Controls): Record<string, Command> {
     const { chartId } = app.state();
     const found = await engine.measure(chartId, ...period(values).map(Math.round) as [number, number]);
     if (chartId !== app.state().chartId) throw new Error(REPLACED);
-    if (!found) throw new Error(`There are no candles in this period. The chart covers ${covers()}.`);
+    if (!found) throw new Error(`There are no candles in this period. The chart covers ${covers()}. For earlier dates, use set_range 6M.`);
     return found;
   };
 
@@ -113,11 +114,12 @@ export function createCommands(app: Controls): Record<string, Command> {
   const base = (values: Values) => ({ id: crypto.randomUUID(), color: (values.color ?? 'black') as DrawingColor });
 
   const state = () => {
-    const { symbol, name, timeframe, source, watchlist } = app.state();
+    const { symbol, name, range, timeframe, source, watchlist } = app.state();
     const quote = app.quote(symbol);
-    const [left, right] = chart.visibleTimes();
+    const [left, right] = chart.visibleTimes(0);
     return {
-      symbol, name, timeframe,
+      symbol, name, range,
+      candles: CANDLE_NAMES[timeframe],
       price: quote?.price ?? chart.barAt(undefined)?.bar.close ?? null,
       previous_close: quote?.previousClose ?? null,
       visible_from: formatMarketTime(left),
@@ -133,7 +135,7 @@ export function createCommands(app: Controls): Record<string, Command> {
 
   return {
     get_state: {
-      description: 'Shows which stock, timeframe, period and trading method the chart shows now, and the latest price.',
+      description: 'Shows which stock, range, candles, period and trading method the chart shows now, and the latest price.',
       arguments: {},
       run: state,
     },
@@ -147,7 +149,7 @@ export function createCommands(app: Controls): Record<string, Command> {
       arguments: { symbol: { type: 'string', description: 'Exact symbol, such as AVGO' } },
       run: async ({ symbol }) => {
         const stock = await findStock(String(symbol));
-        await app.open(stock.symbol, app.state().timeframe);
+        await app.open(stock.symbol, app.state().range);
         return state();
       },
     },
@@ -159,16 +161,16 @@ export function createCommands(app: Controls): Record<string, Command> {
         return state();
       },
     },
-    set_timeframe: {
-      description: 'Changes how much time one candle covers.',
-      arguments: { timeframe: { type: 'string', description: 'Length of one candle', choices: TIMEFRAMES } },
-      run: async ({ timeframe }) => {
-        await app.open(app.state().symbol, timeframe as Timeframe);
+    set_range: {
+      description: 'Shows the last hour, 4 or 8 hours, trading day, week or 6 months. Hours count only while the market is open. The app picks fitting candles.',
+      arguments: { range: { type: 'string', description: 'How much time to show', choices: RANGES.map((r) => r.id) } },
+      run: async ({ range }) => {
+        await app.open(app.state().symbol, range as Range);
         return state();
       },
     },
     show_period: {
-      description: 'Scrolls and zooms the chart to a period.',
+      description: 'Scrolls and zooms the chart to a period. For periods that chart_covers in get_state leaves out, use set_range 6M first.',
       arguments: { from: { ...from, optional: undefined }, to },
       run: async (values) => {
         await chart.showPeriod(...period(values));
@@ -176,7 +178,7 @@ export function createCommands(app: Controls): Record<string, Command> {
       },
     },
     show_method: {
-      description: 'Shows a trading method on the chart, with its newest entry, stop and target. Switches to a timeframe that suits it.',
+      description: 'Shows a trading method on the chart, with its newest entry, stop and target. Switches to a range that suits it.',
       arguments: { method: { type: 'string', description: 'The method, or none to hide it', choices: ['none', ...methods.ids] } },
       run: async ({ method }) => {
         await methods.show(method === 'none' ? null : String(method));
@@ -187,7 +189,8 @@ export function createCommands(app: Controls): Record<string, Command> {
         return {
           method: info.id,
           name: info.name,
-          timeframe: app.state().timeframe,
+          range: app.state().range,
+          candles: CANDLE_NAMES[app.state().timeframe],
           idea: info.idea,
           enter: info.entry,
           leave: info.exit,

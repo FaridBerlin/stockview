@@ -6,8 +6,8 @@ The app starts with sample data: invented companies, with time running ten times
 
 ## Features
 
-- Candlestick charts with volume on 5m, 15m, 1h, 1D and 1W, updated live
-- 20-bar and 50-bar moving averages, and VWAP on intraday charts
+- Candlestick charts with volume, updated live, for the last 1, 4 or 8 hours, day, week or 6 months
+- 20-bar and 50-bar moving averages, and VWAP up to one week
 - Lines, price levels, boxes and text in green, red or black, which you can move, change and undo, saved per stock
 - Auto levels and auto trend: draw support, resistance and trend lines from past turning points, calculated on your computer
 - Ten well-known trading methods, shown on the chart with one click
@@ -30,7 +30,7 @@ What the free plan includes:
 - Live trades from one exchange, IEX, for 30 stocks at a time. Further stocks are refreshed every 15 seconds. Live volume is therefore lower than the full market's.
 - One connection at a time, so other apps that use the same live prices get in the way.
 
-Only regular trading hours are shown, 9:30 to 16:00 in New York.
+Only regular trading hours are shown, 9:30 to 16:00 in New York. On the few days when the market closes early, that is until 13:00.
 
 ## Run it from source
 
@@ -55,22 +55,37 @@ The first start takes a few minutes, because it compiles everything once.
 | `npm run build` | Builds the app and a `.deb` package in `target/release/bundle/deb/` |
 | `cargo run --release -p stock-view-engine --example speed` | Measures the engine |
 
+## Periods
+
+The buttons above the chart set how much time it shows. The app picks the candles.
+
+| Button | Shows | Candles |
+| --- | --- | --- |
+| `1h` | The last hour | 1 minute, or 5 with a trading method |
+| `4h` | The last 4 hours | 5 minutes |
+| `8h` | The last 8 hours | 5 minutes |
+| `1D` | The last trading day once the market is closed, or since the same time the day before | 5 minutes |
+| `1W` | The last 7 days | 15 minutes |
+| `6M` | The last 6 months | 1 day |
+
+Hours count only while the market is open. A trading day has 6.5 of them, so `8h` reaches into the day before, and `4h` does so too shortly after the open. Older prices are to the left: drag the chart, or zoom out with the mouse wheel.
+
 ## Trading methods
 
-Click a method at the left to see its lines, where its rules would have entered, and the stop and target of each setup. A panel explains the rules and sums up the setups on this chart. Click it again to hide it. If the method does not work on the current timeframe, the chart switches to one that does.
+Click a method at the left to see its lines, where its rules would have entered, and the stop and target of each setup. A panel explains the rules and sums up the setups on this chart. Click it again to hide it. If the method does not work on the current range, the chart switches to one that does. The checkboxes in the panel hide single lines.
 
 | Method | Candles | Enters when |
 | --- | --- | --- |
-| Opening range (ORB) | 5m, 15m | The price closes outside the range of the first 15 minutes |
-| VWAP | 5m, 15m | The price returns to VWAP in a trend and turns |
-| Gap trading | 5m, 15m | The stock opened at least 0.5% away from the last close, and the move continues or reverses |
-| Scalping | 5m, 15m | The 9-bar average crosses the 21-bar average on the same side as VWAP |
-| Momentum | 5m, 15m | The price breaks a 20-bar high on twice the usual volume |
-| Mean reversion | 5m, 15m | The price comes back inside the Bollinger bands after an extreme RSI |
-| Trend pullback | 1D | The price dips to the 20-day average in an uptrend |
-| 20-day breakout | 1D | The price closes above its 20-day high |
-| Average crossover | 1D | The 20-day average crosses above the 50-day average |
-| Dip buying (RSI 2) | 1D | The 2-day RSI falls below 10 above the 200-day average |
+| Opening range (ORB) | 5 or 15 minutes | The price closes outside the range of the first 15 minutes |
+| VWAP | 5 or 15 minutes | The price returns to VWAP in a trend and turns |
+| Gap trading | 5 or 15 minutes | The stock opened at least 0.5% away from the last close, and the move continues or reverses |
+| Scalping | 5 or 15 minutes | The 9-bar average crosses the 21-bar average on the same side as VWAP |
+| Momentum | 5 or 15 minutes | The price breaks a 20-bar high on twice the usual volume |
+| Mean reversion | 5 or 15 minutes | The price comes back inside the Bollinger bands after an extreme RSI |
+| Trend pullback | 1 day | The price dips to the 20-day average in an uptrend |
+| 20-day breakout | 1 day | The price closes above its 20-day high |
+| Average crossover | 1 day | The 20-day average crosses above the 50-day average |
+| Dip buying (RSI 2) | 1 day | The 2-day RSI falls below 10 above the 200-day average |
 
 These are common methods in no particular order, each with one simple set of rules. Traders use many variations. The rules only look at finished candles, and when a candle reaches both the stop and the target, the stop counts. Costs are left out. The exact rules are in `crates/engine/src/methods/rules.rs`.
 
@@ -92,7 +107,7 @@ Click twice to place a sloped line or rectangle, or press and drag. Double-click
 
 ## Commands for an assistant
 
-The app has commands to search and open stocks, change the timeframe, show a trading method, measure a period, and draw or remove lines and text. They are meant for an AI assistant, which is planned. The app does the calculations. No command can place orders, or read your Alpaca keys or positions.
+The app has commands to search and open stocks, change the period, show a trading method, measure a period, and draw or remove lines and text. They are meant for an AI assistant, which is planned. The app does the calculations. No command can place orders, or read your Alpaca keys or positions.
 
 While the app runs with `npm run dev`, other programs of yours on the same computer can use them:
 

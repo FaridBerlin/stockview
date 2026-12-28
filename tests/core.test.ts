@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { distanceToRect, distanceToSegment, indexToTime, spread, timeToIndex } from '../src/geometry';
 import { totalResult } from '../src/positions';
+import { candlesFor, rangeFor } from '../src/ranges';
+import type { Timeframe } from '../src/types';
 
 describe('time and geometry', () => {
   const times = [0, 10, 20, 100, 110];
@@ -36,5 +38,23 @@ describe('positions', () => {
       { id: '3', symbol: 'C', shares: 1, buyPrice: 99 },
     ], new Map([['A', 7], ['B', 20]]));
     expect(total).toEqual({ value: 110, cost: 100, profit: 10, percent: 10 });
+  });
+});
+
+describe('ranges', () => {
+  const day = { timeframes: ['5m', '15m'] as Timeframe[] };
+  const week = { timeframes: ['1D'] as Timeframe[] };
+
+  it('keeps the range if a method works on it', () => {
+    for (const range of ['1h', '4h', '8h', '1D', '1W'] as const) expect(rangeFor(day, range)).toBe(range);
+    expect(rangeFor(day, '6M')).toBe('1D');
+    expect(rangeFor(week, '6M')).toBe('6M');
+    expect(rangeFor(week, '4h')).toBe('6M');
+  });
+
+  it('uses finer candles for one hour unless a method needs others', () => {
+    expect(candlesFor('1h', null)).toBe('1m');
+    expect(candlesFor('1h', day)).toBe('5m');
+    expect(candlesFor('1W', day)).toBe('15m');
   });
 });

@@ -12,7 +12,7 @@ use std::{
 use serde::Serialize;
 use stock_view_engine::{
     Alpaca, AlpacaOptions, Chart, ChartTail, Credentials, Feed, FeedInfo, Level, Measure, Method, MethodInfo,
-    MethodResult, Quote, SampleFeed, Stock, Timeframe, TrendLine,
+    MethodResult, Quote, Range, SampleFeed, Stock, Timeframe, TrendLine,
 };
 use tauri::{State, ipc::Channel};
 
@@ -51,6 +51,8 @@ pub struct Source {
 #[derive(Clone, Serialize)]
 pub struct ChartReply {
     id: u64,
+    /// Where the range that was asked for starts.
+    shown_from: Option<i64>,
     #[serde(flatten)]
     chart: Chart,
 }
@@ -111,7 +113,7 @@ impl Market {
         drop(old);
     }
 
-    fn open(&self, symbol: String, timeframe: Timeframe) -> Result<ChartReply, String> {
+    fn open(&self, symbol: String, timeframe: Timeframe, range: Range) -> Result<ChartReply, String> {
         let (id, feed) = {
             let mut inner = lock(&self.0);
             inner.charts_requested += 1;
@@ -123,7 +125,7 @@ impl Market {
         if inner.charts_requested == id {
             inner.open = Some(OpenChart { id, symbol, chart: chart.clone() });
         }
-        Ok(ChartReply { id, chart })
+        Ok(ChartReply { id, shown_from: range.start(timeframe, chart.bars()), chart })
     }
 
     /// Runs `work` on the open chart with the market's time, unless another one was opened since.
@@ -233,8 +235,9 @@ pub fn open_chart(
     market: State<'_, Market>,
     symbol: String,
     timeframe: Timeframe,
+    range: Range,
 ) -> Result<ChartReply, String> {
-    market.open(symbol, timeframe)
+    market.open(symbol, timeframe, range)
 }
 
 #[tauri::command]
@@ -304,9 +307,9 @@ mod tests {
     #[test]
     fn updates_only_carry_the_open_chart() {
         let market = market();
-        assert!(market.open("NOPE".into(), Timeframe::Day).is_err());
-        market.open("HALO".into(), Timeframe::Day).unwrap();
-        let reply = market.open("NRDV".into(), Timeframe::FiveMinutes).unwrap();
+        assert!(market.open("NOPE".into(), Timeframe::Day, Range::Day).is_err());
+        market.open("HALO".into(), Timeframe::Day, Range::Day).unwrap();
+        let reply = market.open("NRDV".into(), Timeframe::FiveMinutes, Range::Day).unwrap();
         let mut seen = 0;
         while seen < 3 {
             thread::sleep(Duration::from_millis(5));
@@ -325,20 +328,20 @@ mod tests {
         let market = market();
         for method in Method::ALL {
             for &timeframe in method.info().timeframes {
-                let id = market.open("NRDV".into(), timeframe).unwrap().id;
+                let id = market.open("NRDV".into(), timeframe, Range::Day).unwrap().id;
                 let result = market.with_chart(id, |chart, now| method.apply(chart, now)).unwrap().unwrap();
                 assert!(!result.lines.is_empty() && result.summary.closed > 0, "{method:?} on {timeframe:?}");
                 assert!(market.with_chart(id - 1, |_, _| ()).is_none());
             }
         }
-        let week = market.open("NRDV".into(), Timeframe::Week).unwrap().id;
+        let week = market.open("NRDV".into(), Timeframe::Week, Range::Day).unwrap().id;
         assert_eq!(market.with_chart(week, |chart, now| Method::Vwap.apply(chart, now)), Some(None));
     }
 
     #[test]
     fn switching_the_source_closes_the_chart() {
         let market = market();
-        market.open("NRDV".into(), Timeframe::Day).unwrap();
+        market.open("NRDV".into(), Timeframe::Day, Range::Day).unwrap();
         market.switch_to(sample());
         assert!(lock(&market.0).open.is_none());
     }

@@ -9,10 +9,11 @@ import { compact, direction, money, price, signed } from './format';
 import type { MethodPalette } from './method-layer';
 import { Methods } from './methods';
 import { positionResult, totalResult, type Result } from './positions';
+import { CANDLE_NAMES, RANGES, candlesFor, rangeFor } from './ranges';
 import { StockSearch } from './stock-search';
 import { savedFor } from './storage';
 import {
-  DRAWING_COLORS, TIMEFRAMES, isIntraday, type DrawingColor, type MarketUpdate, type OverlayId, type Position, type Quote, type Source,
+  DRAWING_COLORS, isIntraday, type DrawingColor, type MarketUpdate, type OverlayId, type Position, type Quote, type Range, type Source,
   type StockInfo, type Timeframe,
 } from './types';
 
@@ -23,7 +24,8 @@ let watchlist: string[] = [];
 let positions: Position[] = [];
 const quotes = new Map<string, Quote>();
 let symbol = '';
-let timeframe: Timeframe = '1D';
+let range: Range = '4h';
+let timeframe: Timeframe = candlesFor(range, null);
 let request = 0;
 let chartId = 0;
 /** Updates that arrived for a chart the window has not received yet. */
@@ -53,8 +55,15 @@ let methodPalette = readMethodPalette();
 const methods = new Methods(chart, () => methodPalette, {
   chartId: () => chartId,
   timeframe: () => timeframe,
-  openTimeframe: (tf) => showStock(symbol, tf),
+  fitChart: async () => {
+    const method = methods.active;
+    const wanted = method ? rangeFor(method, range) : range;
+    // Opening a chart tells the methods about it, unless it failed.
+    if (wanted === range && candlesFor(wanted, method) === timeframe) await methods.chartChanged();
+    else if (await showStock(symbol, wanted)) await methods.chartChanged();
+  },
   sourceId: () => source.id,
+  turnedOff: (method) => showNote(`${method.name} was turned off, because it ${method.timeframes.includes('1D') ? 'needs daily candles. Use it with 6M.' : 'does not work with daily candles. Use it with 1W or less.'}`),
   change: () => renderOverlays(),
   error: (reason) => showMessage(`Could not apply this method. ${describe(reason)}`),
 });
@@ -63,7 +72,18 @@ const drawings = new DrawingTools($('chart'), chart, () => palette, {
   state: () => renderTools(),
 });
 
+let noteTimer = 0;
+
+/** Something worth knowing that is not a problem. It goes away by itself. */
+function showNote(text: string): void {
+  showMessage(text);
+  $('message').classList.add('note');
+  noteTimer = window.setTimeout(() => showMessage(''), 7000);
+}
+
 function showMessage(text: string): void {
+  clearTimeout(noteTimer);
+  $('message').classList.remove('note');
   $('message').textContent = text;
   $('message').hidden = !text;
 }
@@ -79,14 +99,16 @@ function watchStocks(): void {
 const REPLACED = 'Another chart was opened at the same time.';
 
 /** Opens a chart and waits until it is shown. Problems are shown to the user and returned. */
-async function showStock(nextSymbol: string, nextTimeframe = timeframe): Promise<string | null> {
+async function showStock(nextSymbol: string, nextRange = range): Promise<string | null> {
+  const nextTimeframe = candlesFor(nextRange, methods.active);
   const mine = ++request;
   $('chart').classList.add('loading');
   try {
-    const data = await engine.openChart(nextSymbol, nextTimeframe);
+    const data = await engine.openChart(nextSymbol, nextTimeframe, nextRange);
     if (mine !== request) return REPLACED;
     const changed = nextSymbol !== symbol;
     symbol = nextSymbol;
+    range = nextRange;
     timeframe = nextTimeframe;
     chartId = data.id;
     chart.setData(data, timeframe);
@@ -145,43 +167,45 @@ function onUpdate(update: MarketUpdate): void {
 }
 
 function renderAll(): void {
-  renderTimeframes();
+  renderRanges();
   renderOverlays();
   renderReadout();
   renderWatchlist();
   renderPositions();
 }
 
-function renderTimeframes(): void {
-  $('timeframes').replaceChildren(...TIMEFRAMES.map((tf) => {
-    const button = el('button', { type: 'button', textContent: tf, onclick: () => void showStock(symbol, tf) });
-    button.setAttribute('aria-pressed', String(tf === timeframe));
+function renderRanges(): void {
+  $('ranges').replaceChildren(...RANGES.map(({ id, label }) => {
+    const button = el('button', { type: 'button', textContent: id, title: label, onclick: () => void showStock(symbol, id) });
+    button.setAttribute('aria-pressed', String(id === range));
     return button;
   }));
 }
 
-const overlays: { id: OverlayId; label: string; on: boolean }[] = [
-  { id: 'sma20', label: '20-bar average', on: true },
-  { id: 'sma50', label: '50-bar average', on: true },
-  { id: 'vwap', label: 'VWAP', on: true },
+/** Methods bring their own lines, so these start hidden there. Each choice is kept for next time. */
+const overlays: { id: OverlayId; label: string; alone: boolean; withMethod: boolean }[] = [
+  { id: 'sma20', label: '20-bar average', alone: true, withMethod: false },
+  { id: 'sma50', label: '50-bar average', alone: true, withMethod: false },
+  { id: 'vwap', label: 'VWAP', alone: true, withMethod: false },
 ];
 
 function renderOverlays(): void {
+  const choice = methods.active ? 'withMethod' : 'alone';
   $('overlays').replaceChildren(...overlays.map((o) => {
-    const reason = methods.active ? 'Hidden while a trading method is shown'
-      : o.id === 'vwap' && !isIntraday(timeframe) ? 'VWAP is available on 5m, 15m and 1h' : '';
-    chart.showOverlay(o.id, o.on && !methods.active);
+    const unavailable = o.id === 'vwap' && !isIntraday(timeframe);
+    chart.showOverlay(o.id, o[choice]);
     const box = el('input', {
-      type: 'checkbox', checked: o.on, disabled: reason !== '',
-      onchange: () => { o.on = box.checked; chart.showOverlay(o.id, o.on); },
+      type: 'checkbox', checked: o[choice] && !unavailable, disabled: unavailable,
+      onchange: () => { o[choice] = box.checked; chart.showOverlay(o.id, box.checked); },
     });
     const swatch = el('span', { className: `swatch ${o.id}` });
-    return el('label', { title: reason }, box, swatch, o.label);
+    return el('label', { title: unavailable ? 'VWAP starts anew every day, so it needs a range up to 1W' : '' }, box, swatch, o.label);
   }));
 }
 
 function renderReadout(time?: number): void {
-  $('stock-title').replaceChildren(el('strong', { textContent: symbol }), ` ${stocks.get(symbol)?.name ?? ''}`);
+  $('stock-title').replaceChildren(el('strong', { textContent: symbol }), ` ${stocks.get(symbol)?.name ?? ''}`,
+    el('small', { textContent: CANDLE_NAMES[timeframe] }));
   const found = chart.barAt(time);
   if (!found) return;
   const { bar, previous } = found;
@@ -560,12 +584,12 @@ const SAMPLE: Source = {
 const runCommand = () => commandRunner(createCommands({
   chart, drawings, methods,
   state: () => ({
-    symbol, timeframe, chartId, watchlist, name: stocks.get(symbol)?.name ?? '', source: source.label,
+    symbol, range, timeframe, chartId, watchlist, name: stocks.get(symbol)?.name ?? '', source: source.label,
   }),
   quote: (s) => quotes.get(s),
-  open: async (nextSymbol, nextTimeframe) => {
+  open: async (nextSymbol, nextRange) => {
     if (!stocks.has(nextSymbol)) await loadNames([nextSymbol]);
-    const problem = await showStock(nextSymbol, nextTimeframe);
+    const problem = await showStock(nextSymbol, nextRange);
     if (problem) throw new Error(problem);
   },
   addToWatchlist: async (stock) => {

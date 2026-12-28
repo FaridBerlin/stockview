@@ -8,10 +8,13 @@ export interface Bar {
   volume: number;
 }
 
-export const TIMEFRAMES = ['5m', '15m', '1h', '1D', '1W'] as const;
-export type Timeframe = (typeof TIMEFRAMES)[number];
+/** How much time one candle covers. The app chooses it to suit the range. */
+export type Timeframe = '1m' | '5m' | '15m' | '1D';
 
-export const isIntraday = (tf: Timeframe): boolean => tf !== '1D' && tf !== '1W';
+/** How much time the chart shows at first. */
+export type Range = '1h' | '4h' | '8h' | '1D' | '1W' | '6M';
+
+export const isIntraday = (tf: Timeframe): boolean => tf !== '1D';
 
 export interface StockInfo {
   symbol: string;
@@ -43,6 +46,8 @@ export interface LinePoint {
 export interface ChartData extends Record<OverlayId, LinePoint[]> {
   /** Identifies this opening of the chart, to match it with live updates. */
   id: number;
+  /** Where the range that was asked for starts. */
+  shown_from: number | null;
   bars: Bar[];
 }
 

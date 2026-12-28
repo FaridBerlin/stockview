@@ -253,7 +253,7 @@ mod tests {
             let mut source = Vec::new();
             let mut live = Chart::new(timeframe, &[]);
             for trade in &trades {
-                apply_trade(&mut source, Timeframe::FiveMinutes, trade);
+                apply_trade(&mut source, Timeframe::OneMinute, trade);
                 live.apply(trade);
             }
             let rebuilt = Chart::new(timeframe, &source);
