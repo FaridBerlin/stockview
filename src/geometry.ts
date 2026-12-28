@@ -70,10 +70,42 @@ export function spread(positions: number[], gap: number): number[] {
   return placed.map((p) => p - shift);
 }
 
+/** Like `spread`, with every label inside a chart of the given height. */
+export function spreadWithin(positions: number[], gap: number, height: number): number[] {
+  const edge = gap / 2 + 2;
+  const placed = spread(positions.map((p) => Math.min(Math.max(p, edge), height - edge)), gap);
+  const shift = Math.max(edge - (placed[0] ?? edge), 0) || Math.min(height - edge - (placed.at(-1) ?? 0), 0);
+  return placed.map((p) => p + shift);
+}
+
 /** Where labels next to a box start: on its right, else on its left, but always inside the chart. */
 export function besideBox(left: number, right: number, length: number, chartWidth: number): number {
   const gap = 6;
   const x = right + gap + length < chartWidth ? right + gap : left - gap - length;
   // Reaches here when the box starts before the left edge. Then the labels go on top of it.
   return Math.max(x, gap);
+}
+
+/** Above this width, candles look like blocks. */
+const SLIM = 14;
+
+/** How wide to draw a candle when bars are `spacing` apart. */
+export function bodyWidth(spacing: number): number {
+  if (spacing < 2.5) return 1;
+  if (spacing < 4) return 3;
+  // The gap grows from nothing to a fifth of the space.
+  const usual = spacing * (1 - (0.4 / Math.PI) * Math.atan(spacing - 4));
+  return Math.min(usual, Math.max(SLIM, spacing / 2));
+}
+
+/** Widens a price range by the prices that are near, so that the range itself keeps at least 60% of the height. */
+export function includeNear(low: number, high: number, prices: number[]): [number, number] {
+  const limit = (high - low) / 0.6;
+  const distance = (price: number) => Math.max(low - price, price - high);
+  let [min, max] = [low, high];
+  for (const price of [...prices].sort((a, b) => distance(a) - distance(b))) {
+    const [nextMin, nextMax] = [Math.min(min, price), Math.max(max, price)];
+    if (nextMax - nextMin <= limit) [min, max] = [nextMin, nextMax];
+  }
+  return [min, max];
 }

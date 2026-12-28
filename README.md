@@ -60,14 +60,18 @@ The first start takes a few minutes, because it compiles everything once.
 
 The buttons above the chart set how much time it shows. The app picks the candles.
 
-| Button | Shows | Candles |
-| --- | --- | --- |
-| `1h` | The last hour | 1 minute, or 5 with a trading method |
-| `4h` | The last 4 hours | 5 minutes |
-| `8h` | The last 8 hours | 5 minutes |
-| `1D` | The last trading day once the market is closed, or since the same time the day before | 5 minutes |
-| `1W` | The last 7 days | 15 minutes |
-| `6M` | The last 6 months | 1 day |
+| Button | Shows | Calculated from | Candles on a wide chart |
+| --- | --- | --- | --- |
+| `1h` | The last hour | 1 minute, or 5 with a trading method | 1 minute |
+| `4h` | The last 4 hours | 5 minutes | 2 or 1 minute |
+| `8h` | The last 8 hours | 5 minutes | 2 or 1 minute |
+| `1D` | The last trading day once the market is closed, or since the same time the day before | 5 minutes | 2 or 1 minute |
+| `1W` | The last 7 days | 15 minutes | 5 minutes |
+| `6M` | The last 6 months | 1 day | 1 day |
+
+On a large screen, a few 5-minute candles would be stretched into blocks. The app therefore shows shorter candles there, for the same period. Averages, methods, levels and measurements are still calculated from the bars in the third column, so they do not depend on the size of the window. Shorter candles cover the last few days. Further back, the chart goes on with the longer ones.
+
+A method's entry, stop and target count for the height of the chart only if they are near the candles. An arrow shows where the others are.
 
 Hours count only while the market is open. A trading day has 6.5 of them, so `8h` reaches into the day before, and `4h` does so too shortly after the open. Older prices are to the left: drag the chart, or zoom out with the mouse wheel.
 

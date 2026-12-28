@@ -10,7 +10,7 @@ import type { MethodPalette } from './method-layer';
 import { MethodList } from './methods';
 import { Pane } from './pane';
 import { positionResult, totalResult, type Result } from './positions';
-import { RANGES } from './ranges';
+import { CANDLE_NAMES, RANGES } from './ranges';
 import { StockSearch } from './stock-search';
 import { savedFor, type Layout } from './storage';
 import {
@@ -311,7 +311,7 @@ function renderMethod(): void {
       },
     });
     const swatch = el('span', { className: `swatch ${id}` });
-    return el('label', { title: unavailable ? 'VWAP starts anew every day, so it needs a range up to 1W' : '' }, box, swatch, OVERLAY_NAMES[id]);
+    return el('label', { title: unavailable ? 'VWAP starts anew every day, so it needs a range up to 1W' : `Calculated from ${CANDLE_NAMES[active.timeframe].toLowerCase()}` }, box, swatch, OVERLAY_NAMES[id]);
   }));
 }
 

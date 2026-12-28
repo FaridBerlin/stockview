@@ -15,7 +15,7 @@ mod session;
 mod types;
 
 pub use alpaca::{Alpaca, Credentials, Options as AlpacaOptions};
-pub use chart::{Chart, ChartTail, LinePoint};
+pub use chart::{Chart, ChartTail, LinePoint, refine};
 pub use feed::{Changes, Feed, FeedError, FeedInfo};
 pub use levels::{Level, LevelKind, TrendLine, find_levels, find_trend_lines};
 pub use measure::{Measure, measure};
