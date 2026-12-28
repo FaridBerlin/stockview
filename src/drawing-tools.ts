@@ -75,6 +75,15 @@ export class DrawingTools {
     this.refresh();
   }
 
+  /** Continues with the tool and color chosen for another chart. */
+  takeOver(from: DrawingTools): void {
+    const { tool, color } = from;
+    from.selected = null;
+    from.setTool('select');
+    this.color = color;
+    this.setTool(tool);
+  }
+
   setTool(tool: Tool): void {
     this.tool = tool;
     this.draft = null;

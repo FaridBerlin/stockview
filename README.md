@@ -7,6 +7,7 @@ The app starts with sample data: invented companies, with time running ten times
 ## Features
 
 - Candlestick charts with volume, updated live, for the last 1, 4 or 8 hours, day, week or 6 months
+- One chart, or four side by side, each with its own stock, period and trading method
 - 20-bar and 50-bar moving averages, and VWAP up to one week
 - Lines, price levels, boxes and text in green, red or black, which you can move, change and undo, saved per stock
 - Auto levels and auto trend: draw support, resistance and trend lines from past turning points, calculated on your computer
@@ -27,7 +28,7 @@ The keys are kept in your system's password store and sent only to Alpaca. Keys 
 What the free plan includes:
 
 - Prices from all US exchanges, once they are 15 minutes old.
-- Live trades from one exchange, IEX, for 30 stocks at a time. Further stocks are refreshed every 15 seconds. Live volume is therefore lower than the full market's.
+- Live trades from one exchange, IEX, for 30 stocks at a time, those on your charts first. Further stocks are refreshed every 15 seconds. Live volume is therefore lower than the full market's.
 - One connection at a time, so other apps that use the same live prices get in the way.
 
 Only regular trading hours are shown, 9:30 to 16:00 in New York. On the few days when the market closes early, that is until 13:00.
@@ -70,6 +71,17 @@ The buttons above the chart set how much time it shows. The app picks the candle
 
 Hours count only while the market is open. A trading day has 6.5 of them, so `8h` reaches into the day before, and `4h` does so too shortly after the open. Older prices are to the left: drag the chart, or zoom out with the mouse wheel.
 
+## Four charts
+
+Click `4 charts` at the top to track four stocks at once. The first time, the next stocks on your watchlist fill the empty places.
+
+- Click a chart, or press `1` to `4`, to use it. It gets a blue frame. The watchlist, the search, the period buttons, the methods and the drawing tools then work on that chart.
+- Tick `Same period and method in all` to change all four together. It starts with the period and method of the chart in use.
+- The arrows at the top right of a chart show it alone. `4 charts` brings the others back.
+- On a large screen each chart has the full method panel. Smaller charts show only the newest setup, with entry, stop and target.
+
+The app remembers the charts, their periods and methods for next time, separately for sample data and real prices.
+
 ## Trading methods
 
 Click a method at the left to see its lines, where its rules would have entered, and the stop and target of each setup. A panel explains the rules and sums up the setups on this chart. Click it again to hide it. If the method does not work on the current range, the chart switches to one that does. The checkboxes in the panel hide single lines.
@@ -107,13 +119,15 @@ Click twice to place a sloped line or rectangle, or press and drag. Double-click
 
 ## Commands for an assistant
 
-The app has commands to search and open stocks, change the period, show a trading method, measure a period, and draw or remove lines and text. They are meant for an AI assistant, which is planned. The app does the calculations. No command can place orders, or read your Alpaca keys or positions.
+The app has commands to search and open stocks, change the period, show a trading method, measure a period, and draw or remove lines and text. With four charts, `chart` says which one a command is for. They are meant for an AI assistant, which is planned. The app does the calculations. No command can place orders, or read your Alpaca keys or positions.
 
 While the app runs with `npm run dev`, other programs of yours on the same computer can use them:
 
 ```bash
 npm run -s command
 npm run -s command -- open_stock '{"symbol":"HALO"}'
+npm run -s command -- set_layout '{"charts":4}'
+npm run -s command -- show_method '{"method":"openingRange","chart":"all"}'
 npm run -s command -- mark_high_and_low '{"from":"2026-12-01"}'
 ```
 

@@ -21,6 +21,9 @@ use crate::keys;
 /// How often price changes are sent to the window. Faster than the eye can follow.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(50);
 
+/// How many charts the window can show side by side.
+const CHARTS: usize = 4;
+
 struct OpenChart {
     id: u64,
     symbol: String,
@@ -29,7 +32,10 @@ struct OpenChart {
 
 struct Inner {
     feed: Arc<dyn Feed>,
-    open: Option<OpenChart>,
+    /// The chart in each place of the window.
+    open: [Option<OpenChart>; CHARTS],
+    /// The newest request for each place. Older ones that finish later are ignored.
+    newest: [u64; CHARTS],
     charts_requested: u64,
     /// Only the newest subscriber gets updates, so reloading the window leaves no old stream behind.
     subscription: u64,
@@ -61,13 +67,14 @@ pub struct ChartReply {
 #[derive(Clone, Serialize)]
 pub struct Update {
     quotes: Vec<Quote>,
-    chart: Option<TailUpdate>,
+    charts: Vec<TailUpdate>,
     /// Why live prices are not arriving, or nothing if all is well.
     problem: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
 pub struct TailUpdate {
+    place: usize,
     /// Matches `ChartReply::id`, so the window can skip updates for a chart it has left.
     id: u64,
     #[serde(flatten)]
@@ -87,7 +94,8 @@ impl Market {
     pub fn new(feed: Arc<dyn Feed>) -> Self {
         Self(Arc::new(Mutex::new(Inner {
             feed,
-            open: None,
+            open: Default::default(),
+            newest: [0; CHARTS],
             charts_requested: 0,
             subscription: 0,
             problem: None,
@@ -105,34 +113,44 @@ impl Market {
     fn switch_to(&self, feed: Arc<dyn Feed>) {
         let old = {
             let mut inner = lock(&self.0);
-            inner.open = None;
+            inner.open = Default::default();
             // Charts still loading from the old source must not appear any more.
-            inner.charts_requested += 1;
+            inner.newest = [0; CHARTS];
             std::mem::replace(&mut inner.feed, feed)
         };
         drop(old);
     }
 
-    fn open(&self, symbol: String, timeframe: Timeframe, range: Range) -> Result<ChartReply, String> {
+    fn open(
+        &self,
+        place: usize,
+        symbol: String,
+        timeframe: Timeframe,
+        range: Range,
+    ) -> Result<ChartReply, String> {
+        if place >= CHARTS {
+            return Err(format!("There is only room for {CHARTS} charts."));
+        }
         let (id, feed) = {
             let mut inner = lock(&self.0);
             inner.charts_requested += 1;
+            inner.newest[place] = inner.charts_requested;
             (inner.charts_requested, Arc::clone(&inner.feed))
         };
         let bars = feed.history(&symbol, timeframe).map_err(|e| e.to_string())?;
         let chart = Chart::new(timeframe, &bars);
         let mut inner = lock(&self.0);
-        if inner.charts_requested == id {
-            inner.open = Some(OpenChart { id, symbol, chart: chart.clone() });
+        if inner.newest[place] == id {
+            inner.open[place] = Some(OpenChart { id, symbol, chart: chart.clone() });
         }
         Ok(ChartReply { id, shown_from: range.start(timeframe, chart.bars()), chart })
     }
 
-    /// Runs `work` on the open chart with the market's time, unless another one was opened since.
+    /// Runs `work` on an open chart with the market's time, unless another one took its place.
     fn with_chart<T>(&self, id: u64, work: impl FnOnce(&Chart, i64) -> T) -> Option<T> {
         let (chart, now) = {
             let inner = lock(&self.0);
-            let open = inner.open.as_ref().filter(|open| open.id == id)?;
+            let open = inner.open.iter().flatten().find(|open| open.id == id)?;
             (open.chart.clone(), inner.feed.now())
         };
         Some(work(&chart, now))
@@ -142,19 +160,24 @@ impl Market {
 impl Inner {
     fn update(&mut self) -> Option<Update> {
         let changes = self.feed.poll();
-        let mut chart = None;
-        if let Some(open) = &mut self.open {
+        let mut charts = Vec::new();
+        for (place, open) in self.open.iter_mut().enumerate() {
+            let Some(open) = open else { continue };
+            let mut changed = false;
             for (_, trade) in changes.trades.iter().filter(|(symbol, _)| *symbol == open.symbol) {
                 open.chart.apply(trade);
-                chart = open.chart.tail().map(|tail| TailUpdate { id: open.id, tail });
+                changed = true;
+            }
+            if let Some(tail) = open.chart.tail().filter(|_| changed) {
+                charts.push(TailUpdate { place, id: open.id, tail });
             }
         }
         let problem = self.feed.problem();
-        if changes.quotes.is_empty() && chart.is_none() && problem == self.problem {
+        if changes.quotes.is_empty() && charts.is_empty() && problem == self.problem {
             return None;
         }
         self.problem.clone_from(&problem);
-        Some(Update { quotes: changes.quotes, chart, problem })
+        Some(Update { quotes: changes.quotes, charts, problem })
     }
 }
 
@@ -230,14 +253,16 @@ pub fn watch(market: State<'_, Market>, symbols: Vec<String>) {
     market.feed().watch(&symbols);
 }
 
+/// Opens a chart in one of the places that the window can show side by side.
 #[tauri::command(async)]
 pub fn open_chart(
     market: State<'_, Market>,
+    place: usize,
     symbol: String,
     timeframe: Timeframe,
     range: Range,
 ) -> Result<ChartReply, String> {
-    market.open(symbol, timeframe, range)
+    market.open(place, symbol, timeframe, range)
 }
 
 #[tauri::command]
@@ -305,16 +330,16 @@ mod tests {
     }
 
     #[test]
-    fn updates_only_carry_the_open_chart() {
+    fn updates_only_carry_open_charts() {
         let market = market();
-        assert!(market.open("NOPE".into(), Timeframe::Day, Range::Day).is_err());
-        market.open("HALO".into(), Timeframe::Day, Range::Day).unwrap();
-        let reply = market.open("NRDV".into(), Timeframe::FiveMinutes, Range::Day).unwrap();
+        assert!(market.open(0, "NOPE".into(), Timeframe::Day, Range::Day).is_err());
+        market.open(0, "HALO".into(), Timeframe::Day, Range::Day).unwrap();
+        let reply = market.open(0, "NRDV".into(), Timeframe::FiveMinutes, Range::Day).unwrap();
         let mut seen = 0;
         while seen < 3 {
             thread::sleep(Duration::from_millis(5));
             let Some(update) = lock(&market.0).update() else { continue };
-            if let Some(tail) = update.chart {
+            for tail in update.charts {
                 assert_eq!(tail.id, reply.id);
                 let quote = update.quotes.iter().find(|q| q.symbol == "NRDV").unwrap();
                 assert_eq!(quote.price, tail.tail.bar.close);
@@ -324,25 +349,50 @@ mod tests {
     }
 
     #[test]
+    fn four_charts_are_live_at_once() {
+        let market = market();
+        let open = |place, symbol: &str, timeframe| {
+            market.open(place, symbol.into(), timeframe, Range::Day).unwrap().id
+        };
+        let first = open(0, "NRDV", Timeframe::FiveMinutes);
+        open(1, "HALO", Timeframe::FiveMinutes);
+        open(2, "KEST", Timeframe::Day);
+        // The same stock twice, with different candles.
+        open(3, "NRDV", Timeframe::OneMinute);
+        let halo = open(1, "HALO", Timeframe::Day);
+        let mut seen = [0; CHARTS];
+        while seen.contains(&0) {
+            thread::sleep(Duration::from_millis(5));
+            let Some(update) = lock(&market.0).update() else { continue };
+            for tail in update.charts {
+                assert!(tail.place != 1 || tail.id == halo);
+                seen[tail.place] += 1;
+            }
+        }
+        assert!(market.with_chart(first, |_, _| ()).is_some());
+        assert!(market.open(CHARTS, "NRDV".into(), Timeframe::Day, Range::Day).is_err());
+    }
+
+    #[test]
     fn every_method_works_on_its_timeframes() {
         let market = market();
         for method in Method::ALL {
             for &timeframe in method.info().timeframes {
-                let id = market.open("NRDV".into(), timeframe, Range::Day).unwrap().id;
+                let id = market.open(0, "NRDV".into(), timeframe, Range::Day).unwrap().id;
                 let result = market.with_chart(id, |chart, now| method.apply(chart, now)).unwrap().unwrap();
                 assert!(!result.lines.is_empty() && result.summary.closed > 0, "{method:?} on {timeframe:?}");
                 assert!(market.with_chart(id - 1, |_, _| ()).is_none());
             }
         }
-        let week = market.open("NRDV".into(), Timeframe::Week, Range::Day).unwrap().id;
+        let week = market.open(0, "NRDV".into(), Timeframe::Week, Range::Day).unwrap().id;
         assert_eq!(market.with_chart(week, |chart, now| Method::Vwap.apply(chart, now)), Some(None));
     }
 
     #[test]
     fn switching_the_source_closes_the_chart() {
         let market = market();
-        market.open("NRDV".into(), Timeframe::Day, Range::Day).unwrap();
+        market.open(0, "NRDV".into(), Timeframe::Day, Range::Day).unwrap();
         market.switch_to(sample());
-        assert!(lock(&market.0).open.is_none());
+        assert!(lock(&market.0).open.iter().all(Option::is_none));
     }
 }

@@ -53,13 +53,15 @@ export interface ChartData extends Record<OverlayId, LinePoint[]> {
 
 /** The newest bar and its indicator values after a price change. */
 export interface ChartTail extends Record<OverlayId, number | null> {
+  /** Where the chart was opened, from 0 to 3. */
+  place: number;
   id: number;
   bar: Bar;
 }
 
 export interface MarketUpdate {
   quotes: Quote[];
-  chart: ChartTail | null;
+  charts: ChartTail[];
   /** Why live prices are not arriving, or null if all is well. */
   problem: string | null;
 }

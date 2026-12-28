@@ -23,19 +23,47 @@ function outcomeText({ outcome, result }: Setup): string {
   }
 }
 
-/** The list of trading methods, and everything shown for the active one. */
-export class Methods {
+/** The list of trading methods to choose from. */
+export class MethodList {
   private all: MethodInfo[] = [];
+
+  constructor(private readonly choose: (method: MethodInfo) => void) {}
+
+  get ids(): string[] { return this.all.map((m) => m.id); }
+
+  find(id: string | null): MethodInfo | null { return this.all.find((m) => m.id === id) ?? null; }
+
+  async load(): Promise<void> {
+    this.all = await engine.methods();
+    $('methods').replaceChildren(...GROUPS.flatMap(([style, title]) => [
+      el('h2', { textContent: title }),
+      ...this.all.filter((m) => m.style === style).map((m) => {
+        const button = el('button', { type: 'button', title: m.idea, textContent: m.name, onclick: () => this.choose(m) });
+        button.dataset.method = m.id;
+        button.setAttribute('aria-pressed', 'false');
+        return button;
+      }),
+    ]));
+  }
+
+  mark(active: MethodInfo | null): void {
+    for (const button of $('methods').querySelectorAll<HTMLElement>('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.method === active?.id));
+    }
+  }
+}
+
+/** The trading method on one chart, and everything shown for it. */
+export class Methods {
   private current: MethodInfo | null = null;
   private result: MethodResult | null = null;
   /** The setup shown in detail, by its time. Null follows the newest one. */
   private chosen: number | null = null;
-  /** Lines the user switched off, as method and name. */
-  private readonly hidden = new Set<string>();
   private readonly layer: MethodLayer;
 
   constructor(
     private readonly chart: StockChart,
+    private readonly panel: HTMLElement,
     palette: () => MethodPalette,
     private readonly on: {
       /** The chart shown now, to ignore answers for one the user has left. */
@@ -47,6 +75,11 @@ export class Methods {
       /** A method does not work on the chart that was opened. */
       turnedOff(method: MethodInfo): void;
       change(): void;
+      /** The user closed the panel. */
+      close(): void;
+      /** Lines the user switched off, as method and name. They stay off on every chart. */
+      hidden: Set<string>;
+      hiddenChanged(): void;
       error(reason: unknown): void;
     },
   ) {
@@ -57,24 +90,23 @@ export class Methods {
   get active(): MethodInfo | null { return this.current; }
 
   get currentId(): string | null { return this.current?.id ?? null; }
-  get ids(): string[] { return this.all.map((m) => m.id); }
 
-  /** Shows a method by its id, or none. */
-  async show(id: string | null): Promise<void> {
-    if (id === this.currentId) return this.refresh();
-    const method = id === null ? this.current : this.all.find((m) => m.id === id);
-    if (!method) throw new Error(`There is no method called ${id}.`);
-    await this.toggle(method);
+  /** Shows a method, or none, and waits until it is applied. */
+  async show(method: MethodInfo | null): Promise<void> {
+    if (method === this.current) return this.refresh();
+    this.current = method;
+    await this.on.fitChart();
+  }
+
+  /** Chooses the method for a chart that is about to be opened. */
+  prepare(method: MethodInfo | null): void {
+    this.current = method;
+    this.result = null;
   }
 
   /** The active method and what it found, or null. */
   report(): { info: MethodInfo; result: MethodResult } | null {
     return this.current && this.result && { info: this.current, result: this.result };
-  }
-
-  async load(): Promise<void> {
-    this.all = await engine.methods();
-    this.renderList();
   }
 
   /** Call after another chart was opened. Turns the method off if it does not work there. */
@@ -104,36 +136,14 @@ export class Methods {
     }
   }
 
-  private async toggle(method: MethodInfo): Promise<void> {
-    this.current = this.current === method ? null : method;
-    await this.on.fitChart();
-  }
-
   private render(): void {
-    this.renderList();
     this.renderPanel();
     this.on.change();
   }
 
-  private renderList(): void {
-    for (const button of $('methods').querySelectorAll<HTMLElement>('button')) {
-      button.setAttribute('aria-pressed', String(button.dataset.method === this.current?.id));
-    }
-    if ($('methods').childElementCount) return;
-    $('methods').replaceChildren(...GROUPS.flatMap(([style, title]) => [
-      el('h2', { textContent: title }),
-      ...this.all.filter((m) => m.style === style).map((m) => {
-        const button = el('button', { type: 'button', title: m.idea, textContent: m.name, onclick: () => void this.toggle(m) });
-        button.dataset.method = m.id;
-        button.setAttribute('aria-pressed', 'false');
-        return button;
-      }),
-    ]));
-  }
-
-  private renderPanel(): void {
-    const panel = $('method-panel');
-    const { current: method, result } = this;
+  renderPanel(): void {
+    const { current: method, result, panel } = this;
+    const { hidden } = this.on;
     panel.hidden = !method;
     if (!method || !result) {
       this.layer.show([], [], undefined);
@@ -144,10 +154,10 @@ export class Methods {
     const found = setups.findIndex((s) => s.time === this.chosen);
     const index = found < 0 ? setups.length - 1 : found;
     const setup = setups[index];
-    const isHidden = (name: string) => this.hidden.has(`${method.id} ${name}`);
+    const isHidden = (name: string) => hidden.has(`${method.id} ${name}`);
     this.layer.show(result.lines.filter((l) => !isHidden(l.name)), setups, setup);
 
-    const close = el('button', { type: 'button', className: 'remove', title: 'Hide this method', textContent: '×', onclick: () => void this.toggle(method) });
+    const close = el('button', { type: 'button', className: 'remove', title: 'Hide this method', textContent: '×', onclick: () => this.on.close() });
     close.setAttribute('aria-label', `Hide ${method.name}`);
     const active = document.activeElement;
     const focused = active instanceof HTMLElement && panel.contains(active) ? active.dataset.step : undefined;
@@ -158,16 +168,16 @@ export class Methods {
           const box = el('input', {
             type: 'checkbox', checked: !isHidden(l.name),
             onchange: () => {
-              if (box.checked) this.hidden.delete(`${method.id} ${l.name}`);
-              else this.hidden.add(`${method.id} ${l.name}`);
-              this.renderPanel();
+              if (box.checked) hidden.delete(`${method.id} ${l.name}`);
+              else hidden.add(`${method.id} ${l.name}`);
+              this.on.hiddenChanged();
             },
           });
           box.dataset.step = l.name;
           return el('label', { title: 'Show this line' }, box, el('span', { className: `swatch ${cssClass[l.look]}` }), l.name);
         }),
         close),
-      el('section', {},
+      el('section', { className: 'rules' },
         el('p', { textContent: method.idea }),
         el('p', {}, el('b', { textContent: 'Enter: ' }), method.entry),
         el('p', {}, el('b', { textContent: 'Leave: ' }), method.exit)),
@@ -210,7 +220,7 @@ export class Methods {
 
   private historySection(method: MethodInfo, { summary, since }: MethodResult): HTMLElement {
     const { closed, won, average } = summary;
-    const section = el('section', {}, el('h3', { textContent: 'On this chart so far' }));
+    const section = el('section', { className: 'history' }, el('h3', { textContent: 'On this chart so far' }));
     if (closed && since !== null) {
       const setups = closed === 1 ? '1 closed setup' : `${closed} closed setups`;
       section.append(el('p', {
