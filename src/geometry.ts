@@ -69,3 +69,11 @@ export function spread(positions: number[], gap: number): number[] {
   const shift = placed.reduce((sum, p, i) => sum + p - positions[i]!, 0) / (placed.length || 1);
   return placed.map((p) => p - shift);
 }
+
+/** Where labels next to a box start: on its right, else on its left, but always inside the chart. */
+export function besideBox(left: number, right: number, length: number, chartWidth: number): number {
+  const gap = 6;
+  const x = right + gap + length < chartWidth ? right + gap : left - gap - length;
+  // Reaches here when the box starts before the left edge. Then the labels go on top of it.
+  return Math.max(x, gap);
+}

@@ -1,7 +1,7 @@
 import type { AutoscaleInfo, IPrimitivePaneRenderer, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from 'lightweight-charts';
 import type { StockChart } from './chart';
 import { price } from './format';
-import { spread } from './geometry';
+import { besideBox, spread } from './geometry';
 import type { MethodLine, Setup } from './types';
 
 export interface MethodPalette {
@@ -148,11 +148,9 @@ export class MethodLayer {
       ctx.lineWidth = 4;
       ctx.strokeStyle = palette.surface;
       const positions = spread(levels.map((l) => l.y), LABEL_HEIGHT);
+      const longest = Math.max(...levels.map((l) => ctx.measureText(l.text).width));
+      const x = besideBox(start.x, start.x + width, longest, this.chart.plotSize().width);
       levels.forEach(({ color, text }, i) => {
-        // Left of the setup when there is no room on its right.
-        const length = ctx.measureText(text).width;
-        const right = start.x + width + 6;
-        const x = right + length < this.chart.plotSize().width ? right : start.x - length - 6;
         ctx.strokeText(text, x, positions[i]!);
         ctx.fillStyle = color;
         ctx.fillText(text, x, positions[i]!);
