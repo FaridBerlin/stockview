@@ -12,10 +12,10 @@ export const engine = {
   describe: (symbols: string[]) => invoke<StockInfo[]>('describe', { symbols }),
   watch: (symbols: string[]) => invoke<void>('watch', { symbols }),
   quotes: (symbols: string[]) => invoke<Quote[]>('quotes', { symbols }),
-  /** Opens a chart in one of four places, counted from 0. */
-  openChart: (place: number, symbol: string, timeframe: Timeframe, range: Range) =>
-    invoke<ChartData>('open_chart', { place, symbol, timeframe, range }),
-  // The next four work on an open chart, and return nothing if another one took its place.
+  /** Opens a chart in one of four slots, counted from 0. The window can show them in any order. */
+  openChart: (slot: number, symbol: string, timeframe: Timeframe, range: Range) =>
+    invoke<ChartData>('open_chart', { slot, symbol, timeframe, range }),
+  // The next four work on an open chart, and return nothing if another one took its slot.
   findLevels: (chart: number) => invoke<FoundLevel[] | null>('find_levels', { chart }),
   findTrendLines: (chart: number) => invoke<FoundTrendLine[] | null>('find_trend_lines', { chart }),
   applyMethod: (chart: number, method: string) =>

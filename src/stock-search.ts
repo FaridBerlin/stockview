@@ -23,6 +23,8 @@ export class StockSearch {
     /** Something to say below the matches. */
     note(): Node | null;
     pick(stock: StockInfo): Promise<void>;
+    /** The user pressed the mouse on a match, perhaps to drag it. */
+    drag(stock: StockInfo, e: PointerEvent): void;
     /** Handles typed text without a pick, such as several symbols. Returns what could not be found. */
     submit(text: string): Promise<{ left: string; problem: string }>;
   }) {
@@ -87,6 +89,7 @@ export class StockSearch {
         el('small', { textContent: this.on.listed(stock.symbol) ? 'Added' : '' }));
       row.setAttribute('role', 'option');
       row.addEventListener('pointermove', () => { if (this.active !== i) this.activate(i, false); });
+      row.addEventListener('pointerdown', (e) => this.on.drag(stock, e));
       row.addEventListener('click', () => void this.pick(stock));
       return row;
     }));

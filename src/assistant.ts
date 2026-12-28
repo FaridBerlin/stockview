@@ -50,6 +50,7 @@ export interface Controls {
   setLayout(charts: 1 | 4): Promise<void>;
   /** Whether the four charts share one period and method. */
   setAlike(on: boolean): Promise<void>;
+  swapCharts(a: Pane, b: Pane): void;
   addToWatchlist(stock: StockInfo, pane: Pane): Promise<void>;
 }
 
@@ -376,6 +377,14 @@ export function createCommands(app: Controls): Record<string, Command> {
       run: async ({ charts, same_period_and_method: alike }) => {
         await app.setLayout(charts === '4' ? 4 : 1);
         if (alike) await app.setAlike(alike === 'yes');
+        return state(app.active());
+      },
+    },
+    swap_charts: {
+      description: 'With four charts, lets two of them change places. Each keeps its stock, period and method.',
+      arguments: { chart: { ...onChart, optional: undefined }, with: { ...onChart, optional: undefined, description: 'The other chart' } },
+      run: ({ chart, with: other }) => {
+        app.swapCharts(find(chart), find(other));
         return state(app.active());
       },
     },
