@@ -299,8 +299,30 @@ td span { display: block; }
 .side form button:hover { background: var(--accent); color: var(--on-accent); }
 .side form label { font-size: 13px; color: var(--ink-soft); }
 .side form label input { color: var(--ink); }
-.add-stock { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin-top: 10px; }
-.add-stock label, .add-stock .hint { grid-column: 1 / -1; }
+.add-stock { position: relative; display: grid; gap: 4px; margin-bottom: 8px; }
+.matches {
+  position: absolute;
+  z-index: 10;
+  top: 100%;
+  right: 0;
+  left: 0;
+  margin-top: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(13 22 38 / 0.18);
+  overflow: hidden;
+}
+.matches ul { max-height: min(400px, 55dvh); padding: 4px; list-style: none; overflow-y: auto; }
+.matches li { display: grid; grid-template-columns: 62px 1fr auto; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.matches li[aria-selected='true'] { background: var(--frame); }
+.matches .company { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matches li small { display: inline; }
+.matches p { padding: 8px 12px; font-size: 13px; color: var(--ink-soft); }
+.matches ul:not(:empty) + p { border-top: 1px solid var(--line); }
+.matches p:empty, .matches ul:empty { display: none; }
+.side .matches button { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
+.side .matches button:hover { background: none; color: var(--accent); }
 .hint { font-size: 13px; color: var(--down); }
 .hint:empty { display: none; }
 .add-position { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }

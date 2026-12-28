@@ -33,6 +33,7 @@ fn answer(path: &str) -> (u16, Value) {
                 { "symbol": "AAPL", "name": "Apple Inc. Common Stock", "status": "active" },
                 { "symbol": "AAP", "name": "Advance Auto Parts", "status": "active" },
                 { "symbol": "GAP", "name": "Gap, Inc.", "status": "active" },
+                { "symbol": "APPLF", "name": "Apple Over The Counter", "status": "active", "exchange": "OTC" },
             ]),
         ),
         "/v2/stocks/trades/latest" => (
@@ -182,6 +183,19 @@ fn finds_stocks_with_the_best_match_first() {
     assert_eq!(symbols("aap"), ["AAP", "AAPL"]);
     assert_eq!(symbols("apple"), ["AAPL"]);
     assert_eq!(symbols("gap"), ["GAP"]);
+}
+
+#[test]
+fn lists_the_most_traded_stock_first() {
+    let (options, _live) = start();
+    let feed = Alpaca::connect(credentials("right"), options).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    // The ranking is loaded in the background.
+    while feed.search("a").unwrap()[0].symbol != "AAPL" {
+        assert!(Instant::now() < until, "AAPL never came first");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(feed.search("").unwrap()[0].symbol, "AAPL");
 }
 
 #[test]

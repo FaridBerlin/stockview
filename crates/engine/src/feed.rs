@@ -46,7 +46,7 @@ pub trait Feed: Send + Sync {
     /// The market's current time in Unix seconds. Simulated markets have their own.
     fn now(&self) -> i64;
 
-    /// The best matches for a symbol or company name, ignoring case.
+    /// The best matches for a symbol or company name, ignoring case. Without a query, well-known stocks.
     fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError>;
 
     /// Names for the given symbols. Unknown symbols are left out.
