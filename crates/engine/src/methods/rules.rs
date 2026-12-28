@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::{
     Look, Method, MethodLine,
     math::{self, Line},
@@ -5,7 +7,7 @@ use super::{
 };
 use crate::{
     Bar, LinePoint,
-    levels::{Cluster, LOOKBACK, LevelKind, REACH, Turn, cluster, turning_points},
+    levels::{LOOKBACK, LevelKind, REACH, Turn, cluster, turning_points},
     session::{date_of, open_of},
 };
 
@@ -16,6 +18,7 @@ const SMALLEST_GAP: f64 = 0.005;
 const SMALLEST_MOVE: f64 = 4.0;
 
 type Leave = Box<dyn Fn(usize, Side) -> bool>;
+type Reason = Box<dyn Fn(usize, Side) -> String>;
 
 /// A method's lines and entries, and its rule for leaving before the stop or target.
 pub struct Plan {
@@ -24,6 +27,10 @@ pub struct Plan {
     pub parts: Vec<i64>,
     pub entries: Vec<Entry>,
     pub leave: Leave,
+    /// The price at each bar beyond which `leave` applies, if it depends on a price.
+    pub leave_at: Option<Line>,
+    /// What an entry on this bar was based on, in a few words.
+    pub reason: Reason,
 }
 
 pub fn plan(method: Method, bars: &[Bar]) -> Plan {
@@ -47,8 +54,8 @@ pub fn plan(method: Method, bars: &[Bar]) -> Plan {
 }
 
 impl Plan {
-    fn new(lines: Vec<MethodLine>, entries: Vec<Entry>) -> Self {
-        Self { lines, parts: Vec::new(), entries, leave: Box::new(|_, _| false) }
+    fn new(lines: Vec<MethodLine>, entries: Vec<Entry>, reason: Reason) -> Self {
+        Self { lines, parts: Vec::new(), entries, leave: Box::new(|_, _| false), leave_at: None, reason }
     }
 }
 
@@ -76,6 +83,16 @@ impl Day<'_> {
     fn level(&self, price: f64) -> Vec<LinePoint> {
         self.bars.iter().map(|b| LinePoint { time: b.time, value: price }).collect()
     }
+}
+
+/// The same reason for every entry, worded for its side.
+fn either(buy: &'static str, short: &'static str) -> Reason {
+    Box::new(move |_, side| if side == Side::Buy { buy } else { short }.into())
+}
+
+/// Reasons that were written down with each entry.
+fn noted(reasons: HashMap<usize, String>) -> Reason {
+    Box::new(move |i, _| reasons.get(&i).cloned().unwrap_or_default())
 }
 
 fn days(bars: &[Bar]) -> Vec<Day<'_>> {
@@ -163,7 +180,7 @@ fn opening_range(bars: &[Bar]) -> Plan {
         MethodLine { name: "Range high", look: Look::Edge, own_scale: false, pieces: highs },
         MethodLine { name: "Range low", look: Look::Edge, own_scale: false, pieces: lows },
     ];
-    Plan::new(lines, entries)
+    Plan::new(lines, entries, either("close above the range", "close below the range"))
 }
 
 /// Whether bar `i` touches a level and closes back on the side where the three bars before it closed.
@@ -193,11 +210,12 @@ fn vwap_touch(bars: &[Bar]) -> Plan {
             }
         }
     }
-    Plan::new(vec![shown], entries)
+    Plan::new(vec![shown], entries, either("back above VWAP", "back below VWAP"))
 }
 
 fn gap(bars: &[Bar]) -> Plan {
-    let (mut closes, mut entries) = (Vec::new(), Vec::new());
+    let (mut closes, mut highs, mut lows) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut entries, mut reasons) = (Vec::new(), HashMap::new());
     for day in days(bars) {
         let (Some(previous), Some((count, high, low))) = (day.previous_close, day.opening()) else {
             continue;
@@ -207,6 +225,8 @@ fn gap(bars: &[Bar]) -> Plan {
             continue;
         }
         closes.push(day.level(previous));
+        highs.push(day.bars[..count].iter().map(|b| LinePoint { time: b.time, value: high }).collect());
+        lows.push(day.bars[..count].iter().map(|b| LinePoint { time: b.time, value: low }).collect());
         let broke = |b: &Bar| b.close > high || b.close < low;
         let Some(i) = day.bars[count..].iter().position(broke).map(|i| day.start + count + i) else {
             continue;
@@ -214,11 +234,18 @@ fn gap(bars: &[Bar]) -> Plan {
         let (side, stop) = if bars[i].close > high { (Side::Buy, low) } else { (Side::Short, high) };
         let with_gap = (first - previous) * side.sign() > 0.0;
         let planned = entry(bars, i, side, stop, 2.0);
+        let gap = (first / previous - 1.0) * 100.0;
+        let what = if with_gap { "goes on" } else { "starts to fill" };
+        reasons.insert(i, format!("{gap:+.1}% gap {what}"));
         entries.push(if with_gap { planned } else { Entry { target: Some(previous), ..planned } });
     }
-    let lines =
-        vec![MethodLine { name: "Yesterday's close", look: Look::Edge, own_scale: false, pieces: closes }];
-    Plan::new(lines, entries)
+    let line = |name, look, pieces| MethodLine { name, look, own_scale: false, pieces };
+    let lines = vec![
+        line("Yesterday's close", Look::Edge, closes),
+        line("Range high", Look::End, highs),
+        line("Range low", Look::End, lows),
+    ];
+    Plan::new(lines, entries, noted(reasons))
 }
 
 fn scalping(bars: &[Bar]) -> Plan {
@@ -233,19 +260,20 @@ fn scalping(bars: &[Bar]) -> Plan {
         .collect();
     let lines =
         vec![line("9-bar average", Look::Fast, bars, &fast), line("21-bar average", Look::Slow, bars, &slow)];
-    Plan::new(lines, entries)
+    Plan::new(lines, entries, either("9-bar crossed above 21-bar", "9-bar crossed below 21-bar"))
 }
 
 fn momentum(bars: &[Bar]) -> Plan {
     let highest = math::highest_before(bars, 20);
+    let volumes: Vec<f64> = bars.iter().map(|b| b.volume).collect();
+    // How many times the average of the 20 bars before.
+    let volume = move |i: usize| volumes[i] * 20.0 / volumes[i - 20..i].iter().sum::<f64>();
     let entries = (20..bars.len())
-        .filter(|&i| {
-            let usual = bars[i - 20..i].iter().map(|b| b.volume).sum::<f64>() / 20.0;
-            highest[i].is_some_and(|h| bars[i].close > h) && bars[i].volume >= 2.0 * usual
-        })
+        .filter(|&i| highest[i].is_some_and(|h| bars[i].close > h) && volume(i) >= 2.0)
         .map(|i| entry(bars, i, Side::Buy, behind(bars, i, 3, Side::Buy), 2.0))
         .collect();
-    Plan::new(vec![line("20-bar high", Look::Edge, bars, &highest)], entries)
+    let reason = Box::new(move |i, _| format!("{:.1} times the usual volume", volume(i)));
+    Plan::new(vec![line("20-bar high", Look::Edge, bars, &highest)], entries, reason)
 }
 
 fn mean_reversion(bars: &[Bar]) -> Plan {
@@ -270,7 +298,11 @@ fn mean_reversion(bars: &[Bar]) -> Plan {
         line("Middle", Look::Average20, bars, &middle),
         line("Lower band", Look::Edge, bars, &lower),
     ];
-    Plan::new(lines, entries)
+    let reason = Box::new(move |i: usize, side| {
+        let limit = if side == Side::Buy { "below 30" } else { "above 70" };
+        format!("RSI was {:.0}, {limit}", rsi[i - 1].unwrap_or_default())
+    });
+    Plan::new(lines, entries, reason)
 }
 
 fn trend_pullback(bars: &[Bar]) -> Plan {
@@ -290,7 +322,7 @@ fn trend_pullback(bars: &[Bar]) -> Plan {
         line("20-day average", Look::Average20, bars, &fast),
         line("50-day average", Look::Average50, bars, &slow),
     ];
-    Plan::new(lines, entries)
+    Plan::new(lines, entries, either("dip to the 20-day average", ""))
 }
 
 /// Buys with a stop the given number of average ranges below the close, and no target.
@@ -311,10 +343,9 @@ fn breakout(bars: &[Bar]) -> Plan {
         vec![line("20-day high", Look::Edge, bars, &highest), line("10-day low", Look::Slow, bars, &lowest)];
     let closes = closes(bars);
     Plan {
-        parts: Vec::new(),
-        lines,
-        entries,
+        leave_at: Some(lowest.clone()),
         leave: Box::new(move |i, _| lowest[i].is_some_and(|l| closes[i] < l)),
+        ..Plan::new(lines, entries, either("close above the 20-day high", ""))
     }
 }
 
@@ -326,10 +357,8 @@ fn average_cross(bars: &[Bar]) -> Plan {
         line("50-day average", Look::Average50, bars, &slow),
     ];
     Plan {
-        parts: Vec::new(),
-        lines,
-        entries,
         leave: Box::new(move |i, _| crossing(&fast, &slow, i) == Some(Side::Short)),
+        ..Plan::new(lines, entries, either("20-day crossed above 50-day", ""))
     }
 }
 
@@ -342,10 +371,13 @@ fn dip_buying(bars: &[Bar]) -> Plan {
     ];
     let closes = closes(bars);
     Plan {
-        parts: Vec::new(),
-        lines,
-        entries,
+        leave_at: Some(short.clone()),
         leave: Box::new(move |i, _| short[i].is_some_and(|s| closes[i] > s)),
+        ..Plan::new(
+            lines,
+            entries,
+            Box::new(move |i, _| format!("RSI {:.1}, below 10", rsi[i].unwrap_or_default())),
+        )
     }
 }
 
@@ -362,8 +394,9 @@ fn pivot_levels(day: &Day) -> Option<[f64; 5]> {
 fn pivot_points(bars: &[Bar]) -> Plan {
     let days = days(bars);
     let range = math::atr(bars, 14);
-    let mut shown = [(); 5].map(|()| Vec::new());
-    let mut entries = Vec::new();
+    const NAMES: [&str; 5] = ["S2", "S1", "Pivot", "R1", "R2"];
+    let mut shown = NAMES.map(|_| Vec::new());
+    let (mut entries, mut reasons) = (Vec::new(), HashMap::new());
     for pair in days.windows(2) {
         let (Some(levels), day) = (pivot_levels(&pair[0]), &pair[1]) else { continue };
         for (pieces, level) in shown.iter_mut().zip(levels) {
@@ -379,19 +412,20 @@ fn pivot_points(bars: &[Bar]) -> Plan {
                     let close = bars[i].close;
                     let worthwhile = (target - close) * side.sign() >= (close - stop) * side.sign();
                     if worthwhile && turns_at(bars, i, side, |_| Some(level)) {
+                        let turned = if side == Side::Buy { "back above" } else { "back below" };
+                        reasons.insert(i, format!("{turned} {}", NAMES[n]));
                         entries.push(Entry { bar: i, side, stop, target: Some(target) });
                     }
                 }
             }
         }
     }
-    let names = ["S2", "S1", "Pivot", "R1", "R2"];
-    let lines = names.into_iter().zip(shown).map(|(name, pieces)| {
+    let lines = NAMES.into_iter().zip(shown).map(|(name, pieces)| {
         let look = if name == "Pivot" { Look::Fast } else { Look::Edge };
         MethodLine { name, look, own_scale: false, pieces }
     });
     // From top to bottom, as on the chart.
-    Plan::new(lines.rev().collect(), entries)
+    Plan::new(lines.rev().collect(), entries, noted(reasons))
 }
 
 fn macd(bars: &[Bar]) -> Plan {
@@ -407,10 +441,8 @@ fn macd(bars: &[Bar]) -> Plan {
         line("200-day average", Look::Edge, bars, &long),
     ];
     Plan {
-        parts: Vec::new(),
-        lines,
-        entries,
         leave: Box::new(move |i, _| crossing(&macd, &signal, i) == Some(Side::Short)),
+        ..Plan::new(lines, entries, either("MACD crossed above its signal line", ""))
     }
 }
 
@@ -437,10 +469,12 @@ fn ichimoku(bars: &[Bar]) -> Plan {
     let lines = vec![
         line("Conversion line", Look::Fast, bars, &conversion),
         line("Base line", Look::Slow, bars, &base),
-        line("Cloud A", Look::Cloud, bars, &first),
-        line("Cloud B", Look::Cloud, bars, &second),
+        MethodLine {
+            pieces: [&first, &second].map(|edge| line("", Look::Cloud, bars, edge).pieces.concat()).into(),
+            ..line("Cloud", Look::Cloud, bars, &first)
+        },
     ];
-    Plan::new(lines, entries)
+    Plan::new(lines, entries, either("back above the conversion line", ""))
 }
 
 /// A large move from one turning point to the next.
@@ -459,9 +493,7 @@ impl Move {
 
     /// A straight line from the start to the end.
     fn path(&self, bars: &[Bar]) -> Vec<LinePoint> {
-        let (from, to) = (self.from.bar, self.to.bar);
-        let left = |i: usize| (to - i) as f64 / (to - from) as f64;
-        (from..=to).map(|i| LinePoint { time: bars[i].time, value: self.after_losing(left(i)) }).collect()
+        [self.from, self.to].map(|t| LinePoint { time: bars[t.bar].time, value: t.price }).into()
     }
 }
 
@@ -521,12 +553,7 @@ fn fibonacci(bars: &[Bar]) -> Plan {
         for (pieces, (_, part)) in shown.iter_mut().zip(LEVELS) {
             let value = found.after_losing(part);
             // Drawn from the end of the move, although it is only known a little later.
-            pieces.push(
-                bars[found.to.bar..found.bars.end]
-                    .iter()
-                    .map(|b| LinePoint { time: b.time, value })
-                    .collect(),
-            );
+            pieces.push(level_line(bars, found.to.bar, found.bars.end - 1, value));
         }
         let (near, half, stop) =
             (found.after_losing(0.382), found.after_losing(0.5), found.after_losing(0.786));
@@ -556,49 +583,80 @@ fn fibonacci(bars: &[Bar]) -> Plan {
         MethodLine { name, look, own_scale: false, pieces }
     });
     let path = MethodLine { name: "Move", look: Look::Guide, own_scale: false, pieces: paths };
-    Plan { parts, ..Plan::new(std::iter::once(path).chain(lines).collect(), entries) }
+    let reason = either("back above the 50% level", "back below the 50% level");
+    Plan { parts, ..Plan::new(std::iter::once(path).chain(lines).collect(), entries, reason) }
 }
+
+/// A horizontal line from one bar to another.
+fn level_line(bars: &[Bar], from: usize, to: usize, value: f64) -> Vec<LinePoint> {
+    [from, to].map(|i| LinePoint { time: bars[i].time, value }).into()
+}
+
+/// A price where the stock turned repeatedly, and the bar of the first of these turns.
+type Repeated = (f64, usize);
 
 fn support_resistance(bars: &[Bar]) -> Plan {
     let range = math::atr(bars, 14);
     let turns = turning_points(bars);
-    let (mut supports, mut resistances): (Line, Line) = (vec![None; bars.len()], vec![None; bars.len()]);
-    let mut entries = Vec::new();
-    let mut levels: Vec<f64> = Vec::new();
+    let mut found: Vec<(Entry, Repeated)> = Vec::new();
+    let mut levels: Vec<Repeated> = Vec::new();
     let mut known = 0;
+    let nearest = |levels: &[Repeated], price: f64| {
+        let by_price = |a: &Repeated, b: &Repeated| a.0.total_cmp(&b.0);
+        let below = levels.iter().copied().filter(|l| l.0 < price).max_by(by_price);
+        (below, levels.iter().copied().filter(|l| l.0 > price).min_by(by_price))
+    };
     for i in 3..bars.len() {
         let Some(range) = range[i] else { continue };
         let now_known = known + turns[known..].iter().take_while(|t| t.bar + REACH <= i).count();
         if now_known > known {
             known = now_known;
             let recent = turns[..known].iter().filter(|t| t.bar + LOOKBACK > i).copied().collect();
-            levels = cluster(recent, range).iter().filter(|c| c.touches > 1).map(Cluster::price).collect();
+            levels = cluster(recent, range)
+                .iter()
+                .filter(|c| c.touches > 1)
+                .map(|c| (c.price(), c.first))
+                .collect();
         }
-        let before = bars[i - 1].close;
-        supports[i] = levels.iter().copied().filter(|l| *l < before).reduce(f64::max);
-        resistances[i] = levels.iter().copied().filter(|l| *l > before).reduce(f64::min);
-        for (side, level) in [(Side::Buy, supports[i]), (Side::Short, resistances[i])] {
-            let Some(level) = level.filter(|_| turns_at(bars, i, side, |_| level)) else { continue };
-            entries.push(entry(bars, i, side, behind_level(&bars[i], side, level, range), 2.0));
+        let (support, resistance) = nearest(&levels, bars[i - 1].close);
+        for (side, near) in [(Side::Buy, support), (Side::Short, resistance)] {
+            let Some((level, first)) = near.filter(|l| turns_at(bars, i, side, |_| Some(l.0))) else {
+                continue;
+            };
+            let stop = behind_level(&bars[i], side, level, range);
+            found.push((entry(bars, i, side, stop, 2.0), (level, first)));
         }
     }
-    let lines = vec![
-        steps("Resistance", Look::Slow, bars, &resistances),
-        steps("Support", Look::Fast, bars, &supports),
-    ];
-    Plan::new(lines, entries)
-}
 
-/// A line that jumps from one level to the next, without joining them.
-fn steps(name: &'static str, look: Look, bars: &[Bar], values: &Line) -> MethodLine {
-    let points: Vec<_> =
-        bars.iter().zip(values).map(|(b, v)| v.map(|value| LinePoint { time: b.time, value })).collect();
-    let pieces = points
-        .chunk_by(|a, b| a.map(|p| p.value) == b.map(|p| p.value))
-        .map(|piece| piece.iter().copied().flatten().collect::<Vec<_>>())
-        .filter(|piece| !piece.is_empty())
+    // Only two levels matter now. Each entry is shown with the one it came from.
+    let last = bars.len().saturating_sub(1);
+    let (support, resistance) = bars.last().map_or((None, None), |b| nearest(&levels, b.close));
+    let current =
+        |level: Option<Repeated>| level.map_or(Vec::new(), |(p, first)| level_line(bars, first, last, p));
+    let same = |a: f64| [support, resistance].iter().flatten().any(|b| (a - b.0).abs() < 0.005);
+    let parts: Vec<i64> = found.iter().map(|(e, _)| bars[e.bar].time).collect();
+    let traded =
+        found.iter().map(
+            |(e, (price, first))| {
+                if same(*price) { Vec::new() } else { level_line(bars, *first, e.bar, *price) }
+            },
+        );
+    let line = |name, look, pieces| MethodLine { name, look, own_scale: false, pieces };
+    let shown = parts.len().max(1);
+    let lines = vec![
+        line("Resistance", Look::Slow, vec![current(resistance); shown]),
+        line("Support", Look::Fast, vec![current(support); shown]),
+        line("Level of the trade", Look::Guide, traded.collect()),
+    ];
+    let reasons = found
+        .iter()
+        .map(|(e, (level, _))| {
+            let kind = if e.side == Side::Buy { "support" } else { "resistance" };
+            (e.bar, format!("{kind} at {level:.2} held"))
+        })
         .collect();
-    MethodLine { name, look, own_scale: false, pieces }
+    let entries = found.into_iter().map(|(e, _)| e).collect();
+    Plan { parts, ..Plan::new(lines, entries, noted(reasons)) }
 }
 
 fn closes(bars: &[Bar]) -> Vec<f64> {
@@ -830,6 +888,19 @@ mod tests {
     }
 
     #[test]
+    fn fibonacci_shows_the_levels_that_an_entry_came_from() {
+        let wave = |i: i32| 100.0 + 10.0 * (f64::from(i) / 6.0).sin() + 4.0 * (f64::from(i) / 2.5).sin();
+        let bars = daily((0..300).map(wave));
+        let Plan { lines, parts, entries, .. } = plan(Method::Fibonacci, &bars);
+        assert!(entries.len() > 3);
+        for e in entries {
+            let part = parts.iter().rposition(|t| *t <= bars[e.bar].time).unwrap();
+            let price = |name| lines.iter().find(|l| l.name == name).unwrap().pieces[part][0].value;
+            assert_eq!((e.stop, e.target), (price("78.6%"), Some(price("0%"))));
+        }
+    }
+
+    #[test]
     fn nothing_depends_on_later_bars() {
         let price = |i: i32| {
             let i = f64::from(i);
@@ -841,7 +912,8 @@ mod tests {
             [21, 22, 23].into_iter().flat_map(|day| session(day, closes[0], &closes)).collect();
         for method in Method::ALL {
             for bars in [&days, &hours] {
-                let all = plan(method, bars).entries;
+                let Plan { entries: all, reason, .. } = plan(method, bars);
+                assert!(all.iter().all(|e| !reason(e.bar, e.side).is_empty()), "{method:?}");
                 for end in (1..bars.len()).step_by(7) {
                     let known: Vec<_> = all.iter().filter(|e| e.bar < end).copied().collect();
                     assert_eq!(plan(method, &bars[..end]).entries, known, "{method:?} up to {end}");

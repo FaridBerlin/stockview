@@ -3,7 +3,6 @@ import { $, el } from './dom';
 import { engine } from './engine';
 import { direction, price, signed } from './format';
 import { CANDLE_NAMES } from './ranges';
-import { partAt } from './geometry';
 import { MethodLayer, type MethodPalette } from './method-layer';
 import type { MethodInfo, MethodResult, Setup, Timeframe } from './types';
 
@@ -146,7 +145,7 @@ export class Methods {
     const { hidden } = this.on;
     panel.hidden = !method;
     if (!method || !result) {
-      this.layer.show([], [], undefined);
+      this.layer.show(null);
       panel.replaceChildren();
       return;
     }
@@ -155,9 +154,7 @@ export class Methods {
     const index = found < 0 ? setups.length - 1 : found;
     const setup = setups[index];
     const isHidden = (name: string) => hidden.has(`${method.id} ${name}`);
-    // An earlier setup is shown with the lines it came from.
-    const part = found < 0 ? undefined : partAt(result.parts, this.chosen!);
-    this.layer.show(result.lines.filter((l) => !isHidden(l.name)), setups, setup, result.parts, part);
+    this.layer.show(method, result.lines.filter((l) => !isHidden(l.name)), setups, setup, result.parts);
 
     const close = el('button', { type: 'button', className: 'remove', title: 'Hide this method', textContent: '×', onclick: () => this.on.close() });
     close.setAttribute('aria-label', `Hide ${method.name}`);
@@ -211,11 +208,12 @@ export class Methods {
     const level = (name: string, value: string) => el('div', {}, el('dt', { textContent: name }), el('dd', { textContent: value }));
     const heading = `${setup.side === 'buy' ? 'Buy' : 'Short'}, ${this.chart.formatBarTime(setup.time)}`;
     return el('section', {},
-      el('h3', { textContent: `${newest ? 'Newest setup' : 'Earlier setup'}: ${heading}` }),
+      el('h3', { textContent: `${newest ? 'Last setup' : 'Earlier setup'}: ${heading}` }),
       el('dl', {},
         level('Entry', price.format(setup.entry)),
         level('Stop', price.format(setup.stop)),
         level('Target', setup.target === null ? 'By rule' : price.format(setup.target))),
+      el('p', { textContent: `${setup.reason.charAt(0).toUpperCase()}${setup.reason.slice(1)}.` }),
       el('p', { textContent: outcomeText(setup), className: direction(setup.result) }),
       el('div', { className: 'steps' },
         step('older', 'Older', setups[index - 1]), step('newer', 'Newer', setups[index + 1]), step('show', 'Show on chart', setup)));

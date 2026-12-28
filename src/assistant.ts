@@ -204,7 +204,7 @@ export function createCommands(app: Controls): Record<string, Command> {
       newest_setup: newest
         ? {
           side: newest.side, time: formatMarketTime(newest.time), entry: cents(newest.entry), stop: cents(newest.stop),
-          target: newest.target === null ? null : cents(newest.target), outcome: newest.outcome,
+          target: newest.target === null ? null : cents(newest.target), reason: newest.reason, exit: cents(newest.exit), outcome: newest.outcome,
           until: formatMarketTime(newest.until), result_in_risks: cents(newest.result),
         } : null,
       closed_setups: result.summary.closed,

@@ -1,8 +1,8 @@
 import type { AutoscaleInfo, IPrimitivePaneRenderer, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from 'lightweight-charts';
 import type { StockChart } from './chart';
 import { price } from './format';
-import { besideBox, includeNear, partAt, spreadWithin } from './geometry';
-import type { MethodLine, Setup } from './types';
+import { besideBox, firstFree, includeNear, partAt, spreadWithin, type Box } from './geometry';
+import type { LinePoint, MethodInfo, MethodLine, Setup } from './types';
 
 type Look = MethodLine['look'];
 
@@ -18,8 +18,9 @@ const DASHES: Partial<Record<Look, number[]>> = { edge: [6, 4], vwap: [6, 4], st
 const WIDTHS: Partial<Record<Look, number>> = { fast: 1.5, slow: 2.5, guide: 1.5, cloud: 1 };
 const MARKER = 6;
 const LABEL_HEIGHT = 16;
-/** The least distance between the names of two levels. */
-const NAME_HEIGHT = 13;
+const NAME_HEIGHT = 14;
+/** Space to the left and right of a label's text. */
+const PADDING = 3;
 /** An open setup is drawn a few bars into the empty space on the right. */
 const OPEN_BARS = 6;
 
@@ -29,17 +30,17 @@ export class MethodLayer {
   private setups: Setup[] = [];
   private detail: Setup | undefined;
   private parts: number[] = [];
-  /** The part to show. Left out: the newest one in view. */
-  private part: number | undefined;
+  private method: MethodInfo | null = null;
   private repaint: () => void = () => {};
 
   constructor(private readonly chart: StockChart, private readonly palette: () => MethodPalette) {
     chart.candles.attachPrimitive(this.primitive());
   }
 
-  show(lines: MethodLine[], setups: Setup[], detail: Setup | undefined, parts: number[] = [], part?: number): void {
+  /** Shows a method, or nothing without one. */
+  show(method: MethodInfo | null, lines: MethodLine[] = [], setups: Setup[] = [], detail?: Setup, parts: number[] = []): void {
+    this.method = method;
     this.parts = parts;
-    this.part = part;
     const palette = this.palette();
     this.chart.showLower(lines.filter((l) => l.own_scale).map((l) => ({ points: l.pieces.flat(), color: palette[l.look] })));
     this.lines = lines.filter((l) => !l.own_scale);
@@ -72,12 +73,16 @@ export class MethodLayer {
   }
 
   private paint(ctx: CanvasRenderingContext2D): void {
-    if (!this.lines.length && !this.setups.length) return;
+    const { method } = this;
+    if (!method) return;
     const palette = this.palette();
     const [from, to] = this.chart.visibleTimes();
-    const labels = this.detail && this.detail.until >= from ? this.paintSetup(ctx, this.detail, palette) : undefined;
+    const inView = (setup: Setup) => setup.until >= from && setup.time <= to;
+    const detail = this.detail && inView(this.detail) ? this.detail : undefined;
+    const labels = detail && this.paintSetup(ctx, detail, method, palette);
 
-    const lines = this.shownLines(to);
+    // The lines that a setup came from, or else the newest ones in view.
+    const lines = this.shownLines(detail?.time ?? to);
     this.paintCloud(ctx, palette, from, to);
     ctx.save();
     ctx.lineJoin = 'round';
@@ -88,7 +93,8 @@ export class MethodLayer {
       for (const piece of line.pieces) {
         ctx.beginPath();
         for (const point of piece) {
-          if (point.time < from || point.time > to) continue;
+          // A straight line has only its two ends, which may both be out of view.
+          if (piece.length > 2 && (point.time < from || point.time > to)) continue;
           const at = this.chart.toScreen({ time: point.time, price: point.value });
           if (at) ctx.lineTo(at.x, at.y);
         }
@@ -96,85 +102,83 @@ export class MethodLayer {
       }
     }
     ctx.restore();
-    this.paintNames(ctx, lines, palette, from, to);
 
     for (const setup of this.setups) {
       if (setup.time >= from && setup.time <= to) this.paintMarker(ctx, setup, palette);
     }
-    labels?.();
+    const taken = labels?.() ?? [];
+    if (!this.setups.some(inView)) taken.push(this.paintNote(ctx, palette, method, to));
+    this.paintNames(ctx, lines, palette, from, to, taken);
   }
 
   /** The lines, with only one piece each if the method shows one part at a time. */
-  private shownLines(to: number): MethodLine[] {
+  private shownLines(time: number): MethodLine[] {
     if (!this.parts.length) return this.lines;
-    const part = this.part ?? partAt(this.parts, to);
+    const part = partAt(this.parts, time);
     return this.lines.map((line) => ({ ...line, pieces: line.pieces.slice(part, part + 1) }));
   }
 
-  /** Shades the space between the two cloud lines, green where the first is the higher one. */
+  /** Shades the space between a line's two pieces. */
   private paintCloud(ctx: CanvasRenderingContext2D, palette: MethodPalette, from: number, to: number): void {
-    const [first, second] = this.lines.filter((l) => l.look === 'cloud').map((l) => l.pieces.flat());
+    const [first, second] = this.lines.find((l) => l.look === 'cloud')?.pieces ?? [];
     if (!first || !second) return;
-    const others = new Map(second.map((p) => [p.time, p.value]));
-    const columns = first.flatMap(({ time, value }) => {
-      const other = others.get(time);
-      if (other === undefined || time < from || time > to) return [];
-      const a = this.chart.toScreen({ time, price: value });
-      const b = this.chart.toScreen({ time, price: other });
-      return a && b ? [{ x: a.x, a: a.y, b: b.y }] : [];
-    });
-    const fill = (rising: boolean) => {
-      ctx.fillStyle = rising ? palette.good : palette.bad;
-      ctx.beginPath();
-      for (const [i, right] of columns.entries()) {
-        const left = columns[i - 1];
-        if (!left) continue;
-        // Where the lines cross between two bars, each side of the crossing has its own color.
-        const [before, after] = [left.b - left.a, right.b - right.a];
-        const mine = (gap: number) => (rising ? gap > 0 : gap < 0);
-        if (!mine(before) && !mine(after)) continue;
-        const share = before / (before - after);
-        const cross = { x: left.x + share * (right.x - left.x), a: left.a + share * (right.a - left.a) };
-        const [l, r] = [mine(before) ? left : { ...cross, b: cross.a }, mine(after) ? right : { ...cross, b: cross.a }];
-        ctx.moveTo(l.x, l.a);
-        ctx.lineTo(r.x, r.a);
-        ctx.lineTo(r.x, r.b);
-        ctx.lineTo(l.x, l.b);
-        ctx.closePath();
-      }
-      ctx.fill();
-    };
+    const visible = (piece: LinePoint[]) => piece
+      .filter((p) => p.time >= from && p.time <= to && p.time >= second[0]!.time)
+      .map((p) => this.chart.toScreen({ time: p.time, price: p.value }))
+      .filter((p) => p !== null);
     ctx.save();
     ctx.globalAlpha = 0.16;
-    fill(true);
-    fill(false);
+    ctx.fillStyle = palette.cloud;
+    ctx.beginPath();
+    for (const { x, y } of [...visible(first), ...visible(second).reverse()]) ctx.lineTo(x, y);
+    ctx.fill();
     ctx.restore();
   }
 
-  /** Writes the name and price of each level above the start of its newest visible piece. */
-  private paintNames(ctx: CanvasRenderingContext2D, lines: MethodLine[], palette: MethodPalette, from: number, to: number): void {
-    const names = lines.flatMap((line) => {
-      const piece = line.pieces.filter((p) => p.length && p[0]!.time <= to && p.at(-1)!.time >= from).at(-1);
-      if (!piece || piece.length < 2 || piece.some((p) => p.value !== piece[0]!.value)) return [];
-      const start = this.chart.toScreen({ time: Math.max(piece[0]!.time, from), price: piece[0]!.value });
-      return start ? [{ x: Math.max(start.x, 0) + 4, y: start.y - 8, text: `${line.name}  ${price.format(piece[0]!.value)}`, color: palette[line.look] }] : [];
-    }).sort((a, b) => a.y - b.y);
+  /** Says that no setup is in view, and what the method needs for the next one. Returns where. */
+  private paintNote(ctx: CanvasRenderingContext2D, palette: MethodPalette, method: MethodInfo, to: number): Box {
+    const newest = this.setups.at(-1);
+    const lines = [newest ? `No setup in view. Last one: ${this.chart.formatBarTime(newest.time)}` : 'No setup on this chart yet'];
+    if (to >= this.chart.period()[1]) lines.push(`Waiting for ${method.waitingFor}`);
     ctx.save();
-    ctx.font = `600 11px ${getComputedStyle(document.body).fontFamily}`;
+    ctx.font = labelFont(12);
+    const box = { x: 8, y: 8, width: Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16, height: lines.length * 17 + 9 };
+    ctx.globalAlpha = 0.94;
+    ctx.fillStyle = palette.surface;
+    ctx.strokeStyle = palette.cloud;
+    ctx.beginPath();
+    ctx.roundRect(box.x, box.y, box.width, box.height, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = palette.ink;
     ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = palette.surface;
-    let last = -Infinity;
-    const { width } = this.chart.plotSize();
-    for (const { x: start, y, text, color } of names) {
-      // On a small chart, levels can be too close together to name them all.
-      if (y - last < NAME_HEIGHT) continue;
-      last = y;
-      const x = Math.min(start, width - ctx.measureText(text).width - 4);
-      ctx.strokeText(text, x, y);
-      ctx.fillStyle = color;
-      ctx.fillText(text, x, y);
+    lines.forEach((text, i) => ctx.fillText(text, box.x + 8, box.y + 13 + i * 17));
+    ctx.restore();
+    return box;
+  }
+
+  /** Writes the name and price of each level next to its newest visible piece, where there is room. */
+  private paintNames(ctx: CanvasRenderingContext2D, lines: MethodLine[], palette: MethodPalette, from: number, to: number, taken: Box[]): void {
+    const { width, height } = this.chart.plotSize();
+    ctx.save();
+    ctx.font = labelFont(11);
+    for (const line of lines) {
+      const piece = line.pieces.filter((p) => p.length && p[0]!.time <= to && p.at(-1)!.time >= from).at(-1);
+      if (!piece || piece.length < 2 || piece.some((p) => p.value !== piece[0]!.value)) continue;
+      const value = piece[0]!.value;
+      const start = this.chart.toScreen({ time: Math.max(piece[0]!.time, from), price: value });
+      const end = this.chart.toScreen({ time: Math.min(piece.at(-1)!.time, to), price: value });
+      if (!start || !end || start.y < 0 || start.y > height) continue;
+      const text = `${line.name}  ${price.format(value)}`;
+      const size = { width: ctx.measureText(text).width + 2 * PADDING, height: NAME_HEIGHT };
+      const inside = (x: number) => Math.max(0, Math.min(x, width - size.width));
+      const [left, right] = [inside(start.x), inside(end.x - size.width)];
+      const [above, below] = [start.y - NAME_HEIGHT - 2, start.y + 2];
+      const box = firstFree([[left, above], [left, below], [right, above], [right, below]].map(([x, y]) => ({ x: x!, y: y!, ...size })), taken);
+      if (!box) continue;
+      taken.push(box);
+      paintLabel(ctx, box, text, palette[line.look], palette.surface);
     }
     ctx.restore();
   }
@@ -199,57 +203,115 @@ export class MethodLayer {
     ctx.fill();
   }
 
-  /** Paints a setup's risk and reward, and returns a function that adds the labels on top of everything else. */
-  private paintSetup(ctx: CanvasRenderingContext2D, setup: Setup, palette: MethodPalette): (() => void) | undefined {
-    const end = setup.outcome === 'open' ? this.chart.shiftTime(setup.until, OPEN_BARS) : setup.until;
+  /**
+   * Paints a setup's risk and reward, and how it ended. Returns a function that adds the labels on
+   * top of everything else and says where they are.
+   */
+  private paintSetup(ctx: CanvasRenderingContext2D, setup: Setup, method: MethodInfo, palette: MethodPalette): (() => Box[]) | undefined {
+    const open = setup.outcome === 'open';
+    const end = open ? this.chart.shiftTime(setup.until, OPEN_BARS) : setup.until;
     const start = this.chart.toScreen({ time: setup.time, price: setup.entry });
-    const stop = this.chart.toScreen({ time: end, price: setup.stop });
-    const target = setup.target === null ? null : this.chart.toScreen({ time: end, price: setup.target });
-    if (!start || !stop) return undefined;
-    const width = Math.max(stop.x - start.x, 24);
+    const exit = this.chart.toScreen({ time: setup.until, price: setup.exit });
+    const right = this.chart.toScreen({ time: end, price: setup.entry });
+    if (!start || !exit || !right) return undefined;
+    const width = Math.max(right.x - start.x, 24);
+    const won = setup.result > 0;
+    const levels = setupLevels(setup, method, palette)
+      .map((level) => ({ ...level, y: this.chart.priceToY(level.price) ?? start.y }))
+      .sort((a, b) => a.y - b.y);
 
-    const levels = [
-      { y: start.y, color: palette.ink, text: `Entry ${price.format(setup.entry)}` },
-      { y: stop.y, color: palette.bad, text: `Stop ${price.format(setup.stop)}` },
-      ...(target ? [{ y: target.y, color: palette.good, text: `Target ${price.format(setup.target!)}` }] : []),
-    ].sort((a, b) => a.y - b.y);
-
+    const stop = this.chart.priceToY(setup.stop) ?? start.y;
+    // Without a target, the green area shows the profit so far, or the one that was made.
+    const reward = this.chart.priceToY(setup.target ?? (won ? setup.exit : setup.entry)) ?? start.y;
     ctx.save();
     ctx.globalAlpha = 0.14;
-    for (const [y, color] of [[stop.y, palette.bad], [target?.y ?? start.y, palette.good]] as const) {
+    for (const [y, color] of [[stop, palette.bad], [reward, palette.good]] as const) {
       ctx.fillStyle = color;
       ctx.fillRect(start.x, Math.min(start.y, y), width, Math.abs(y - start.y));
     }
     ctx.globalAlpha = 1;
     ctx.lineWidth = 1.5;
-    for (const { y, color } of levels) {
+    for (const { y, color } of levels.filter((l) => l.line)) {
       ctx.strokeStyle = color;
       ctx.beginPath();
       ctx.moveTo(start.x, y);
       ctx.lineTo(start.x + width, y);
       ctx.stroke();
     }
+    if (!open) {
+      ctx.fillStyle = won ? palette.good : palette.bad;
+      ctx.strokeStyle = palette.surface;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(exit.x, exit.y, 5, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
 
     return () => {
       ctx.save();
-      ctx.font = `600 12px ${getComputedStyle(document.body).fontFamily}`;
-      ctx.textBaseline = 'middle';
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = palette.surface;
+      ctx.font = labelFont(12);
       const { width: chartWidth, height } = this.chart.plotSize();
-      const positions = spreadWithin(levels.map((l) => l.y), LABEL_HEIGHT, height);
+      const positions = spreadWithin(levels.map((l) => l.y), LABEL_HEIGHT + 1, height);
+      const measure = (text: string) => ctx.measureText(text).width + 2 * PADDING;
+      const small = Math.max(...levels.map((l) => measure(l.text))) > chartWidth * 0.45;
       // An arrow shows where a price is that is above or below the visible part.
-      const texts = levels.map(({ y, text }) => (y < 0 ? `↑ ${text}` : y > height ? `↓ ${text}` : text));
-      const longest = Math.max(...texts.map((text) => ctx.measureText(text).width));
-      const x = besideBox(start.x, start.x + width, longest, chartWidth);
-      levels.forEach(({ color }, i) => {
-        ctx.strokeText(texts[i]!, x, positions[i]!);
-        ctx.fillStyle = color;
-        ctx.fillText(texts[i]!, x, positions[i]!);
-      });
+      const texts = levels.map(({ y, text, short }) => `${y < 0 ? '↑ ' : y > height ? '↓ ' : ''}${small ? short : text}`);
+      const x = besideBox(start.x, start.x + width, Math.max(...texts.map(measure)), chartWidth);
+      const boxes = texts.map((text, i) => ({ x, y: positions[i]! - LABEL_HEIGHT / 2, width: measure(text), height: LABEL_HEIGHT }));
+      levels.forEach(({ color }, i) => paintLabel(ctx, boxes[i]!, texts[i]!, color, palette.surface));
       ctx.restore();
+      return boxes;
     };
   }
+}
+
+interface SetupLevel {
+  price: number;
+  color: string;
+  text: string;
+  /** For small charts. */
+  short: string;
+  /** Whether a line marks the price. */
+  line: boolean;
+}
+
+/** The prices that matter for a setup, and what happened at them. */
+function setupLevels(setup: Setup, method: MethodInfo, palette: MethodPalette): SetupLevel[] {
+  const { entry, stop, target, exit, outcome, reason } = setup;
+  const at = (value: number, color: string, text: string, { more = '', line = true } = {}): SetupLevel => {
+    const short = `${text} ${price.format(value)}`;
+    return { price: value, color, text: short + more, short, line };
+  };
+  const levels = [
+    at(entry, palette.ink, 'Entry', { more: reason && `, ${reason}` }),
+    outcome === 'stop' && exit !== stop
+      // The price jumped past the stop.
+      ? { ...at(stop, palette.bad, 'Stopped out'), text: `Stopped out at ${price.format(exit)}`, short: `Stopped out ${price.format(exit)}` }
+      : at(stop, palette.bad, outcome === 'stop' ? 'Stopped out' : 'Stop'),
+  ];
+  if (target !== null) levels.push(at(target, palette.good, outcome === 'target' ? 'Target reached' : 'Target'));
+  const result = setup.result > 0 ? palette.good : palette.bad;
+  if (outcome === 'rule') levels.push(at(exit, result, 'Sold by rule', { line: false }));
+  if (outcome === 'dayEnd') levels.push(at(exit, result, 'Closed at day end', { line: false }));
+  if (outcome === 'open' && method.leave) {
+    const known = setup.leaveAt !== null;
+    const level = at(setup.leaveAt ?? exit, palette.cloud, method.leave, { line: known });
+    levels.push(known ? { ...level, short: `Sell at ${price.format(setup.leaveAt!)}` } : { ...level, text: method.leave, short: 'Sell by rule' });
+  }
+  return levels;
+}
+
+const labelFont = (size: number) => `600 ${size}px ${getComputedStyle(document.body).fontFamily}`;
+
+/** Text on a solid background, so that lines and candles do not run through it. */
+function paintLabel(ctx: CanvasRenderingContext2D, box: Box, text: string, color: string, surface: string): void {
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = surface;
+  ctx.beginPath();
+  ctx.roundRect(box.x, box.y, box.width, box.height, 3);
+  ctx.fill();
+  ctx.fillStyle = color;
+  ctx.fillText(text, box.x + PADDING, box.y + box.height / 2 + 0.5);
 }

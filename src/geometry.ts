@@ -86,6 +86,14 @@ export function besideBox(left: number, right: number, length: number, chartWidt
   return Math.max(x, gap);
 }
 
+export interface Box { x: number; y: number; width: number; height: number }
+
+/** The first box that does not overlap any of the others. */
+export function firstFree(boxes: Box[], taken: Box[]): Box | undefined {
+  const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+  return boxes.find((box) => taken.every((other) => apart(box, other)));
+}
+
 /** The position of the last part that applies at a time, or of the first one if none does yet. */
 export function partAt(starts: number[], time: number): number {
   const next = starts.findIndex((start) => start > time);
