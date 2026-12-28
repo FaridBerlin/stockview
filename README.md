@@ -76,6 +76,8 @@ Hours count only while the market is open. A trading day has 6.5 of them, so `8h
 Click `4 charts` at the top to track four stocks at once. The first time, the next stocks on your watchlist fill the empty places.
 
 - Click a chart, or press `1` to `4`, to use it. It gets a blue frame. The watchlist, the search, the period buttons, the methods and the drawing tools then work on that chart.
+- Drag a stock from the watchlist or the search onto a chart to show it there. The chart keeps its period and method. If the stock is on another chart already, the two change places.
+- Drag a chart by its title onto another one to swap them. `Esc` cancels.
 - Tick `Same period and method in all` to change all four together. It starts with the period and method of the chart in use.
 - The arrows at the top right of a chart show it alone. `4 charts` brings the others back.
 - On a large screen each chart has the full method panel. Smaller charts show only the newest setup, with entry, stop and target.

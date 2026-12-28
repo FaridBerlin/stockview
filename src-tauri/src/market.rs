@@ -32,9 +32,9 @@ struct OpenChart {
 
 struct Inner {
     feed: Arc<dyn Feed>,
-    /// The chart in each place of the window.
+    /// The open charts. The window decides where each slot is shown.
     open: [Option<OpenChart>; CHARTS],
-    /// The newest request for each place. Older ones that finish later are ignored.
+    /// The newest request for each slot. Older ones that finish later are ignored.
     newest: [u64; CHARTS],
     charts_requested: u64,
     /// Only the newest subscriber gets updates, so reloading the window leaves no old stream behind.
@@ -74,7 +74,7 @@ pub struct Update {
 
 #[derive(Clone, Serialize)]
 pub struct TailUpdate {
-    place: usize,
+    slot: usize,
     /// Matches `ChartReply::id`, so the window can skip updates for a chart it has left.
     id: u64,
     #[serde(flatten)]
@@ -123,30 +123,30 @@ impl Market {
 
     fn open(
         &self,
-        place: usize,
+        slot: usize,
         symbol: String,
         timeframe: Timeframe,
         range: Range,
     ) -> Result<ChartReply, String> {
-        if place >= CHARTS {
+        if slot >= CHARTS {
             return Err(format!("There is only room for {CHARTS} charts."));
         }
         let (id, feed) = {
             let mut inner = lock(&self.0);
             inner.charts_requested += 1;
-            inner.newest[place] = inner.charts_requested;
+            inner.newest[slot] = inner.charts_requested;
             (inner.charts_requested, Arc::clone(&inner.feed))
         };
         let bars = feed.history(&symbol, timeframe).map_err(|e| e.to_string())?;
         let chart = Chart::new(timeframe, &bars);
         let mut inner = lock(&self.0);
-        if inner.newest[place] == id {
-            inner.open[place] = Some(OpenChart { id, symbol, chart: chart.clone() });
+        if inner.newest[slot] == id {
+            inner.open[slot] = Some(OpenChart { id, symbol, chart: chart.clone() });
         }
         Ok(ChartReply { id, shown_from: range.start(timeframe, chart.bars()), chart })
     }
 
-    /// Runs `work` on an open chart with the market's time, unless another one took its place.
+    /// Runs `work` on an open chart with the market's time, unless another one took its slot.
     fn with_chart<T>(&self, id: u64, work: impl FnOnce(&Chart, i64) -> T) -> Option<T> {
         let (chart, now) = {
             let inner = lock(&self.0);
@@ -161,7 +161,7 @@ impl Inner {
     fn update(&mut self) -> Option<Update> {
         let changes = self.feed.poll();
         let mut charts = Vec::new();
-        for (place, open) in self.open.iter_mut().enumerate() {
+        for (slot, open) in self.open.iter_mut().enumerate() {
             let Some(open) = open else { continue };
             let mut changed = false;
             for (_, trade) in changes.trades.iter().filter(|(symbol, _)| *symbol == open.symbol) {
@@ -169,7 +169,7 @@ impl Inner {
                 changed = true;
             }
             if let Some(tail) = open.chart.tail().filter(|_| changed) {
-                charts.push(TailUpdate { place, id: open.id, tail });
+                charts.push(TailUpdate { slot, id: open.id, tail });
             }
         }
         let problem = self.feed.problem();
@@ -257,12 +257,12 @@ pub fn watch(market: State<'_, Market>, symbols: Vec<String>) {
 #[tauri::command(async)]
 pub fn open_chart(
     market: State<'_, Market>,
-    place: usize,
+    slot: usize,
     symbol: String,
     timeframe: Timeframe,
     range: Range,
 ) -> Result<ChartReply, String> {
-    market.open(place, symbol, timeframe, range)
+    market.open(slot, symbol, timeframe, range)
 }
 
 #[tauri::command]
@@ -351,8 +351,8 @@ mod tests {
     #[test]
     fn four_charts_are_live_at_once() {
         let market = market();
-        let open = |place, symbol: &str, timeframe| {
-            market.open(place, symbol.into(), timeframe, Range::Day).unwrap().id
+        let open = |slot, symbol: &str, timeframe| {
+            market.open(slot, symbol.into(), timeframe, Range::Day).unwrap().id
         };
         let first = open(0, "NRDV", Timeframe::FiveMinutes);
         open(1, "HALO", Timeframe::FiveMinutes);
@@ -365,8 +365,8 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
             let Some(update) = lock(&market.0).update() else { continue };
             for tail in update.charts {
-                assert!(tail.place != 1 || tail.id == halo);
-                seen[tail.place] += 1;
+                assert!(tail.slot != 1 || tail.id == halo);
+                seen[tail.slot] += 1;
             }
         }
         assert!(market.with_chart(first, |_, _| ()).is_some());

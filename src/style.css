@@ -250,6 +250,34 @@ dialog .hint { margin-top: 10px; }
 .chart { position: relative; isolation: isolate; flex: 1; min-height: 0; transition: opacity 0.15s; }
 .chart.loading { opacity: 0.45; }
 
+/* Dragging a stock or a chart. */
+.four .legend { cursor: grab; user-select: none; -webkit-user-select: none; }
+.dragging, .dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.pane.drop::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  border: 3px solid var(--accent);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  pointer-events: none;
+}
+.drag-label {
+  position: fixed;
+  z-index: 20;
+  top: 0;
+  left: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface);
+  font-weight: 650;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.drag-label.ready { background: var(--accent); color: var(--on-accent); }
+
 /* A small chart keeps its room for the prices: the method shrinks to its newest setup. */
 @container pane (max-width: 760px) or (max-height: 520px) {
   .legend { padding: 8px 12px 4px; }

@@ -35,6 +35,8 @@ export interface Surroundings {
   /** The user pressed or focused something in this chart. */
   used(pane: Pane): void;
   enlarge(pane: Pane): void;
+  /** The user pressed the mouse on the title of a chart, perhaps to drag it. */
+  grabbed(pane: Pane, e: PointerEvent): void;
   closeMethod(pane: Pane): void;
 }
 
@@ -71,6 +73,9 @@ export class Pane {
   private stale = false;
   private noteTimer = 0;
 
+  /** Counts from 0: top left, top right, bottom left, bottom right. */
+  private position = 0;
+
   private readonly title = el('h2', { className: 'stock-title' });
   private readonly last = el('strong');
   private readonly today = el('span');
@@ -78,15 +83,18 @@ export class Pane {
   private readonly canvas = el('div', { className: 'chart' });
   private readonly message = el('p', { className: 'message', hidden: true });
 
-  /** `place` counts from 0: top left, top right, bottom left, bottom right. */
-  constructor(readonly place: number, private readonly app: Surroundings) {
+  /** The engine knows the chart by its slot, wherever it is shown. */
+  constructor(readonly slot: number, private readonly app: Surroundings) {
     const panel = el('section', { className: 'method-panel', hidden: true });
     panel.setAttribute('aria-label', 'Trading method');
     this.message.setAttribute('role', 'alert');
     const legend = el('header', { className: 'legend', ondblclick: () => app.enlarge(this) },
       this.title, el('p', { className: 'price' }, this.last, this.today), enlargeButton(() => app.enlarge(this)), this.readout);
+    legend.addEventListener('pointerdown', (e) => {
+      if (!(e.target as HTMLElement).closest('button')) app.grabbed(this, e);
+    });
     this.element = el('section', { className: 'pane' }, legend, this.canvas, panel, this.message);
-    this.element.setAttribute('aria-label', `Chart ${place + 1}`);
+    this.place = slot;
     // Capture phase, so the drawing tools of this chart are ready before it sees the press.
     this.element.addEventListener('pointerdown', () => app.used(this), { capture: true });
     this.element.addEventListener('focusin', () => app.used(this));
@@ -125,6 +133,12 @@ export class Pane {
     });
   }
 
+  get place(): number { return this.position; }
+  set place(place: number) {
+    this.position = place;
+    this.element.setAttribute('aria-label', `Chart ${place + 1}`);
+  }
+
   get target(): string { return this.wanted || this.symbol; }
 
   /** Empties the chart, and chooses what it shows when it is loaded next. */
@@ -161,7 +175,7 @@ export class Pane {
     this.wanted = symbol;
     this.setLoading(true);
     try {
-      const data = await engine.openChart(this.place, symbol, timeframe, range);
+      const data = await engine.openChart(this.slot, symbol, timeframe, range);
       if (mine !== this.request) return REPLACED;
       const changed = symbol !== this.symbol;
       this.symbol = symbol;
@@ -236,6 +250,14 @@ export class Pane {
   renderTitle(): void {
     this.title.replaceChildren(el('strong', { textContent: this.target }), ` ${this.app.stockName(this.target)}`,
       el('small', { textContent: CANDLE_NAMES[this.timeframe] }));
+  }
+
+  /** Removes the crosshair and shows the newest candle's numbers again. */
+  clearHover(): void {
+    this.chart.api.clearCrosshairPosition();
+    // The library does not report this change.
+    this.hoverTime = undefined;
+    this.renderReadout();
   }
 
   private renderPrice(): void {

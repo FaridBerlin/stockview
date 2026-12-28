@@ -2,6 +2,7 @@ import '@fontsource-variable/public-sans';
 import './style.css';
 import { commandRunner, createCommands } from './assistant';
 import { $, el, setText } from './dom';
+import { startDrag } from './drag';
 import type { Palette, Tool } from './drawing-tools';
 import { engine } from './engine';
 import { describe, direction, money, price, signed } from './format';
@@ -58,7 +59,8 @@ let count: Layout['count'] = 1;
 /** Whether the four charts share one period and method. */
 let alike = false;
 
-const panes: readonly Pane[] = [0, 1, 2, 3].map((place) => new Pane(place, {
+/** In the order they are shown: top left, top right, bottom left, bottom right. */
+let panes: readonly Pane[] = [0, 1, 2, 3].map((slot) => new Pane(slot, {
   palette: () => palette,
   methodPalette: () => methodPalette,
   sourceId: () => source.id,
@@ -96,6 +98,14 @@ const panes: readonly Pane[] = [0, 1, 2, 3].map((place) => new Pane(place, {
     activate(pane);
     void setCount(1);
   },
+  grabbed: (pane, e) => {
+    if (count === 1) return;
+    startDrag(e, shown, {
+      label: pane.target,
+      describe: (other) => (other === pane ? null : `Swap ${pane.target} and ${other.target}`),
+      drop: (other) => swapCharts(pane, other),
+    });
+  },
   closeMethod: (pane) => void showMethod(null, pane),
 }));
 /** The chart that the buttons, tools and lists work on. */
@@ -115,6 +125,36 @@ function activate(pane: Pane): void {
   renderLayout();
   renderAll();
   saveLayout();
+}
+
+/** Two charts change places, and keep everything they show. */
+function swapCharts(a: Pane, b: Pane): void {
+  if (a === b) return;
+  panes = panes.map((p) => (p === a ? b : p === b ? a : p));
+  panes.forEach((p, place) => { p.place = place; });
+  $('charts').replaceChildren(...panes.map((p) => p.element));
+  // A chart that moves away from under the mouse does not notice that the mouse has left.
+  panes.forEach((p) => p.clearHover());
+  saveLayout();
+}
+
+/** Lets a stock from a list be dropped on a chart. */
+function dragStock(e: PointerEvent, stock: string, show: (pane: Pane) => void): void {
+  // A stock that is visible already moves instead of being shown twice.
+  const at = () => shown().find((p) => p.target === stock);
+  startDrag(e, shown, {
+    label: stock,
+    describe: (pane) => {
+      if (pane.target === stock) return null;
+      return at() ? `Swap ${stock} and ${pane.target}` : `Show ${stock} here`;
+    },
+    drop: (pane) => {
+      const from = at();
+      if (from) swapCharts(from, pane);
+      activate(from ?? pane);
+      if (!from) show(pane);
+    },
+  });
 }
 
 async function showRange(range: Range, pane = active): Promise<void> {
@@ -223,7 +263,7 @@ async function loadNames(symbols: string[]): Promise<void> {
 
 function applyUpdate(update: MarketUpdate): void {
   for (const quote of update.quotes) quotes.set(quote.symbol, quote);
-  for (const tail of update.charts) panes[tail.place]?.update(tail);
+  for (const tail of update.charts) panes.find((p) => p.slot === tail.slot)?.update(tail);
 }
 
 let framePending = false;
@@ -410,10 +450,12 @@ function renderWatchlist(): void {
       setText(last, quote ? price.format(quote.price) : 'No price');
       setText(change, quote ? `${signed(percent)}%` : '', direction(percent));
     });
-    const open = el('button', { type: 'button', className: 'row', onclick: () => void active.open(s) },
+    const open = el('button', { type: 'button', className: 'row', title: 'Click to show it on the chart in use, or drag it onto a chart',
+      onclick: () => void active.open(s) },
       el('span', { className: 'name' }, el('strong', { textContent: s }), el('small', { textContent: stocks.get(s)?.name ?? '' })),
       el('span', { className: 'figures' }, last, change),
     );
+    open.addEventListener('pointerdown', (e) => dragStock(e, s, (pane) => void pane.open(s)));
     if (s === active.symbol) open.setAttribute('aria-current', 'true');
     const remove = el('button', {
       type: 'button', className: 'remove', title: `Remove ${s} from watchlist`, textContent: '×',
@@ -464,6 +506,10 @@ const stockSearch = new StockSearch({
       ' to find real ones, such as Broadcom or Visa. It is free.')
     : null,
   pick: (stock) => addStocks([stock]),
+  drag: (stock, e) => dragStock(e, stock.symbol, (pane) => {
+    stockSearch.clear();
+    void addStocks([stock], pane);
+  }),
   submit: async (text) => {
     const queries = text.split(',').map((q) => q.trim()).filter(Boolean);
     const found = await Promise.all(queries.map((q) => findStock(q, queries.length > 1)));
@@ -660,6 +706,7 @@ const runCommand = () => commandRunner(createCommands({
   method: (id) => methodList.find(id),
   setLayout: async (next) => { if (next !== count) await setCount(next); },
   setAlike,
+  swapCharts,
   addToWatchlist: (stock, pane) => addStocks([stock], pane),
 }));
 
