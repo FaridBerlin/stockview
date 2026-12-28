@@ -3,6 +3,7 @@ import { $, el } from './dom';
 import { engine } from './engine';
 import { direction, price, signed } from './format';
 import { CANDLE_NAMES } from './ranges';
+import { partAt } from './geometry';
 import { MethodLayer, type MethodPalette } from './method-layer';
 import type { MethodInfo, MethodResult, Setup, Timeframe } from './types';
 
@@ -10,8 +11,6 @@ import type { MethodInfo, MethodResult, Setup, Timeframe } from './types';
 const REFRESH_INTERVAL = 15_000;
 
 const GROUPS = [['day', 'Day trading'], ['swing', 'Week trading'], ['both', 'Day or week trading']] as const;
-
-const cssClass = { fast: 'sma20', slow: 'sma50', edge: 'edge', cloud: 'cloud' } as const;
 
 function outcomeText({ outcome, result }: Setup): string {
   const size = `${signed(result, 1)} times the risk`;
@@ -156,7 +155,9 @@ export class Methods {
     const index = found < 0 ? setups.length - 1 : found;
     const setup = setups[index];
     const isHidden = (name: string) => hidden.has(`${method.id} ${name}`);
-    this.layer.show(result.lines.filter((l) => !isHidden(l.name)), setups, setup);
+    // An earlier setup is shown with the lines it came from.
+    const part = found < 0 ? undefined : partAt(result.parts, this.chosen!);
+    this.layer.show(result.lines.filter((l) => !isHidden(l.name)), setups, setup, result.parts, part);
 
     const close = el('button', { type: 'button', className: 'remove', title: 'Hide this method', textContent: '×', onclick: () => this.on.close() });
     close.setAttribute('aria-label', `Hide ${method.name}`);
@@ -175,7 +176,7 @@ export class Methods {
             },
           });
           box.dataset.step = l.name;
-          return el('label', { title: 'Show this line' }, box, el('span', { className: `swatch ${cssClass[l.look]}` }), l.name);
+          return el('label', { title: 'Show this line' }, box, el('span', { className: `swatch ${l.look}` }), l.name);
         }),
         close),
       el('section', { className: 'rules' },

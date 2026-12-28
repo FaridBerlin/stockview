@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { besideBox, bodyWidth, distanceToRect, distanceToSegment, includeNear, indexToTime, spread, spreadWithin, timeToIndex } from '../src/geometry';
+import { besideBox, bodyWidth, distanceToRect, distanceToSegment, includeNear, indexToTime, partAt, spread, spreadWithin, timeToIndex } from '../src/geometry';
 import { totalResult } from '../src/positions';
 import { candlesFor, rangeFor, shownCandles } from '../src/ranges';
 import type { Timeframe } from '../src/types';
@@ -102,5 +102,9 @@ describe('candle shape', () => {
     expect(includeNear(100, 106, [103, 109, 97])).toEqual([100, 109]);
     expect(includeNear(100, 106, [101, 150])).toEqual([100, 106]);
     expect(includeNear(100, 106, [98, 108])).toEqual([98, 108]);
+  });
+
+  it('finds the part of a method that applies at a time', () => {
+    expect([5, 10, 15, 30].map((time) => partAt([10, 20, 30], time))).toEqual([0, 0, 0, 2]);
   });
 });

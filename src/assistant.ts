@@ -11,7 +11,7 @@ import type { Pane } from './pane';
 import { CANDLE_NAMES, MINUTES, RANGES } from './ranges';
 import {
   DRAWING_COLORS, isIntraday, type Drawing, type DrawingColor, type MethodInfo, type Point, type Quote, type Range,
-  type StockInfo,
+  type OverlayId, type StockInfo,
 } from './types';
 
 interface Argument {
@@ -50,6 +50,8 @@ export interface Controls {
   setLayout(charts: 1 | 4): Promise<void>;
   /** Whether the four charts share one period and method. */
   setAlike(on: boolean): Promise<void>;
+  /** Shows or hides lines on every chart, whether it has a method or not. */
+  setOverlays(ids: readonly OverlayId[], on: boolean): void;
   swapCharts(a: Pane, b: Pane): void;
   addToWatchlist(stock: StockInfo, pane: Pane): Promise<void>;
 }
@@ -65,6 +67,9 @@ const corners: Record<string, Argument> = {
   to_price: { type: 'number', description: 'Price of the second point' },
   color,
 };
+
+const OVERLAYS = { average20: 'sma20', average50: 'sma50', vwap: 'vwap' } as const;
+const OVERLAY_IDS = Object.values(OVERLAYS);
 
 const PLACES = ['1', '2', '3', '4'] as const;
 const onChart: Argument = {
@@ -165,6 +170,7 @@ export function createCommands(app: Controls): Record<string, Command> {
       previous_close: app.quote(symbol)?.previousClose ?? null,
       ...(symbol ? { visible_from: formatMarketTime(left), visible_to: formatMarketTime(right), chart_covers: covers(pane) } : {}),
       method: pane.methods.currentId,
+      lines: Object.entries(OVERLAYS).filter(([, id]) => pane.showsOverlay(id)).map(([name]) => name),
       drawings: pane.drawings.count,
       price_source: source,
       prices_are_invented: source === 'Sample data',
@@ -379,6 +385,17 @@ export function createCommands(app: Controls): Record<string, Command> {
       run: async ({ charts, same_period_and_method: alike }) => {
         await app.setLayout(charts === '4' ? 4 : 1);
         if (alike) await app.setAlike(alike === 'yes');
+        return state(app.active());
+      },
+    },
+    show_line: {
+      description: 'Shows or hides the 20-bar average, the 50-bar average or VWAP on every chart, with a trading method and without one. The lines of a method itself stay. VWAP needs a range up to 1W.',
+      arguments: {
+        line: { type: 'string', description: 'Which line', choices: [...Object.keys(OVERLAYS), 'all'] },
+        show: { type: 'string', description: 'no hides it', choices: ['yes', 'no'] },
+      },
+      run: ({ line, show }) => {
+        app.setOverlays(line === 'all' ? OVERLAY_IDS : [OVERLAYS[line as keyof typeof OVERLAYS]], show === 'yes');
         return state(app.active());
       },
     },

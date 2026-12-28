@@ -145,7 +145,7 @@ export interface MethodInfo {
 
 export interface MethodLine {
   name: string;
-  look: 'fast' | 'slow' | 'edge' | 'cloud';
+  look: 'fast' | 'slow' | 'edge' | 'average20' | 'average50' | 'vwap' | 'end' | 'stop' | 'guide' | 'cloud';
   /** The values are not prices, so the line gets its own place below the chart. */
   own_scale: boolean;
   pieces: LinePoint[][];
@@ -167,6 +167,8 @@ export interface Setup {
 
 export interface MethodResult {
   lines: MethodLine[];
+  /** If not empty, only one piece of each line is shown at a time, and these are the times from which each applies. */
+  parts: number[];
   setups: Setup[];
   summary: { closed: number; won: number; average: number };
   since: number | null;
