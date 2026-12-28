@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { besideBox, distanceToRect, distanceToSegment, indexToTime, spread, timeToIndex } from '../src/geometry';
+import { besideBox, bodyWidth, distanceToRect, distanceToSegment, includeNear, indexToTime, spread, spreadWithin, timeToIndex } from '../src/geometry';
 import { totalResult } from '../src/positions';
-import { candlesFor, rangeFor } from '../src/ranges';
+import { candlesFor, rangeFor, shownCandles } from '../src/ranges';
 import type { Timeframe } from '../src/types';
 
 describe('time and geometry', () => {
@@ -27,6 +27,12 @@ describe('labels', () => {
     expect(spread([10, 100], 16)).toEqual([10, 100]);
     expect(spread([10, 10], 16)).toEqual([2, 18]);
     expect(spread([], 16)).toEqual([]);
+  });
+
+  it('stay inside the chart when their prices are outside', () => {
+    expect(spreadWithin([-500, 100, 900], 16, 300)).toEqual([10, 100, 290]);
+    expect(spreadWithin([-500, -400], 16, 300)).toEqual([10, 26]);
+    expect(spreadWithin([400, 500], 16, 300)).toEqual([274, 290]);
   });
 
   it('stay inside the chart beside a setup', () => {
@@ -64,5 +70,37 @@ describe('ranges', () => {
     expect(candlesFor('1h', null)).toBe('1m');
     expect(candlesFor('1h', day)).toBe('5m');
     expect(candlesFor('1W', day)).toBe('15m');
+  });
+});
+
+describe('candle shape', () => {
+  it('shows candles whose distance is close to the usual one', () => {
+    expect(shownCandles('4h', '5m', 400)).toBe('5m');
+    expect(shownCandles('4h', '5m', 880)).toBe('2m');
+    expect(shownCandles('4h', '5m', 1590)).toBe('1m');
+    expect(shownCandles('1D', '5m', 1590)).toBe('2m');
+    expect(shownCandles('1W', '15m', 1590)).toBe('15m');
+    expect(shownCandles('1W', '15m', 3300)).toBe('5m');
+    expect(shownCandles('6M', '1D', 3300)).toBe('1D');
+    // A method on one hour is calculated from 5-minute candles, and without one from 1-minute candles.
+    expect(shownCandles('1h', '5m', 1590)).toBe('1m');
+    expect(shownCandles('1h', '1m', 1590)).toBe('1m');
+    expect(shownCandles('4h', '5m', 0)).toBe('5m');
+  });
+
+  it('keeps bodies slim when there are few candles', () => {
+    expect(bodyWidth(8)).toBeCloseTo(6.65, 1);
+    expect(bodyWidth(26)).toBe(14);
+    expect(bodyWidth(60)).toBe(30);
+    for (let spacing = 1; spacing < 80; spacing += 0.5) {
+      expect(bodyWidth(spacing)).toBeLessThanOrEqual(Math.max(1, spacing + 0.5));
+      expect(bodyWidth(spacing + 0.5)).toBeGreaterThanOrEqual(bodyWidth(spacing));
+    }
+  });
+
+  it('fits a price only while the candles stay tall', () => {
+    expect(includeNear(100, 106, [103, 109, 97])).toEqual([100, 109]);
+    expect(includeNear(100, 106, [101, 150])).toEqual([100, 106]);
+    expect(includeNear(100, 106, [98, 108])).toEqual([98, 108]);
   });
 });

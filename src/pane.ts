@@ -5,13 +5,15 @@ import { engine } from './engine';
 import { compact, describe, direction, price, signed } from './format';
 import type { MethodPalette } from './method-layer';
 import { Methods } from './methods';
-import { CANDLE_NAMES, candlesFor, rangeFor } from './ranges';
+import { CANDLE_NAMES, candlesFor, rangeFor, shownCandles } from './ranges';
 import {
-  isIntraday, type ChartTail, type Drawing, type MethodInfo, type OverlayId, type Quote, type Range, type Timeframe,
+  isIntraday, type ChartData, type ChartTail, type Drawing, type MethodInfo, type OverlayId, type Quote, type Range, type Timeframe,
 } from './types';
 
 const REPLACED = 'Another chart was opened at the same time.';
 const NOTE_TIME = 7000;
+/** How long a size has to stay the same before the candles are chosen for it. */
+const SETTLE_TIME = 250;
 
 /** What a chart needs from the window around it. */
 export interface Surroundings {
@@ -61,6 +63,7 @@ export class Pane {
   /** Empty until a chart is open. */
   symbol = '';
   range: Range = '4h';
+  /** What indicators and methods are calculated from. The candles shown may be shorter. */
   timeframe: Timeframe = candlesFor(this.range, null);
   chartId = 0;
   /** The stock to show, also while it is loading or could not be loaded. */
@@ -70,8 +73,11 @@ export class Pane {
   private early: ChartTail[] = [];
   private hoverTime: number | undefined;
   private loading = false;
+  /** The length of candles that was chosen for the size of the chart. */
+  private fitted: Timeframe | null = null;
   private stale = false;
   private noteTimer = 0;
+  private sizeTimer = 0;
 
   /** Counts from 0: top left, top right, bottom left, bottom right. */
   private position = 0;
@@ -127,6 +133,7 @@ export class Pane {
       change: (list) => app.saveDrawings(this, list),
       state: () => app.toolsChanged(this),
     });
+    new ResizeObserver(() => this.resized()).observe(this.canvas);
     this.chart.api.subscribeCrosshairMove((e) => {
       this.hoverTime = e.time as number | undefined;
       this.renderReadout();
@@ -154,7 +161,7 @@ export class Pane {
     this.methods.prepare(method);
     this.methods.renderPanel();
     this.drawings.load([]);
-    this.chart.setData({ id: 0, shown_from: null, bars: [], sma20: [], sma50: [], vwap: [] }, this.timeframe);
+    this.chart.setData({ id: 0, shown_from: null, bars: [], finer: null, sma20: [], sma50: [], vwap: [] }, this.timeframe);
     this.readout.replaceChildren();
     this.showMessage('');
     this.renderTitle();
@@ -168,6 +175,49 @@ export class Pane {
     }
   }
 
+  private candles(range: Range, timeframe: Timeframe): Timeframe {
+    return shownCandles(range, timeframe, this.chart.plotSize().width);
+  }
+
+  private resized(): void {
+    clearTimeout(this.sizeTimer);
+    this.sizeTimer = window.setTimeout(() => void this.fitCandles(), SETTLE_TIME);
+  }
+
+  /** Changes the length of the candles if the chart has become much wider or narrower. */
+  private async fitCandles(): Promise<void> {
+    if (!this.symbol || this.loading || !this.chart.plotSize().width) return;
+    const { symbol, range, timeframe, chart } = this;
+    const candles = this.candles(range, timeframe);
+    if (candles === this.fitted) return;
+    const mine = ++this.request;
+    this.setLoading(true);
+    try {
+      const data = await engine.openChart(this.slot, symbol, timeframe, candles, range);
+      if (mine !== this.request) return;
+      const place = chart.isHome ? null : chart.visibleTimes(0);
+      this.show(data, timeframe, candles);
+      if (place) chart.showTimes(...place);
+      await this.methods.refresh();
+    } catch {
+      // The chart is still there, only with candles of another length.
+    } finally {
+      if (mine === this.request) this.setLoading(false);
+    }
+  }
+
+  private show(data: ChartData, timeframe: Timeframe, candles: Timeframe): void {
+    this.timeframe = timeframe;
+    this.fitted = candles;
+    this.chartId = data.id;
+    this.chart.setData(data, timeframe);
+    const missed = this.early;
+    this.early = [];
+    missed.forEach((tail) => this.update(tail));
+    this.renderTitle();
+    this.renderReadout();
+  }
+
   /** Opens a stock and waits until it is shown. Problems are shown to the user and returned. */
   async open(symbol: string, range = this.range): Promise<string | null> {
     const timeframe = candlesFor(range, this.methods.active);
@@ -175,22 +225,16 @@ export class Pane {
     this.wanted = symbol;
     this.setLoading(true);
     try {
-      const data = await engine.openChart(this.slot, symbol, timeframe, range);
+      const candles = this.candles(range, timeframe);
+      const data = await engine.openChart(this.slot, symbol, timeframe, candles, range);
       if (mine !== this.request) return REPLACED;
       const changed = symbol !== this.symbol;
       this.symbol = symbol;
       this.range = range;
-      this.timeframe = timeframe;
-      this.chartId = data.id;
-      this.chart.setData(data, timeframe);
-      const missed = this.early;
-      this.early = [];
-      missed.forEach((tail) => this.update(tail));
+      this.show(data, timeframe, candles);
       if (changed) this.drawings.load(this.app.drawings(symbol));
       this.showMessage('');
-      this.renderTitle();
       this.renderPrice();
-      this.renderReadout();
       await Promise.all([this.app.opened(this), this.methods.chartChanged()]);
       return mine === this.request ? null : REPLACED;
     } catch (error) {
@@ -201,7 +245,11 @@ export class Pane {
       this.showMessage(problem);
       return problem;
     } finally {
-      if (mine === this.request) this.setLoading(false);
+      if (mine === this.request) {
+        this.setLoading(false);
+        // The size may have changed while the chart was loading.
+        this.resized();
+      }
     }
   }
 
@@ -249,7 +297,7 @@ export class Pane {
 
   renderTitle(): void {
     this.title.replaceChildren(el('strong', { textContent: this.target }), ` ${this.app.stockName(this.target)}`,
-      el('small', { textContent: CANDLE_NAMES[this.timeframe] }));
+      el('small', { textContent: CANDLE_NAMES[this.chart.candleLength] }));
   }
 
   /** Removes the crosshair and shows the newest candle's numbers again. */

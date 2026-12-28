@@ -9,7 +9,7 @@ export interface Bar {
 }
 
 /** How much time one candle covers. The app chooses it to suit the range. */
-export type Timeframe = '1m' | '5m' | '15m' | '1D';
+export type Timeframe = '1m' | '2m' | '5m' | '15m' | '1D';
 
 /** How much time the chart shows at first. */
 export type Range = '1h' | '4h' | '8h' | '1D' | '1W' | '6M';
@@ -49,6 +49,8 @@ export interface ChartData extends Record<OverlayId, LinePoint[]> {
   /** Where the range that was asked for starts. */
   shown_from: number | null;
   bars: Bar[];
+  /** Shorter candles to show in place of the bars. Lines and methods still belong to the bars. */
+  finer: { timeframe: Timeframe; bars: Bar[] } | null;
 }
 
 /** The newest bar and its indicator values after a price change. */
@@ -57,6 +59,8 @@ export interface ChartTail extends Record<OverlayId, number | null> {
   slot: number;
   id: number;
   bar: Bar;
+  /** The newest of the finer candles, if there are any. */
+  finer: Bar | null;
 }
 
 export interface MarketUpdate {

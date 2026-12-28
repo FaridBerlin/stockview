@@ -167,7 +167,7 @@ impl Feed for SampleFeed {
     fn history(&self, symbol: &str, timeframe: Timeframe) -> Result<Vec<Bar>, FeedError> {
         let simulation = self.lock();
         let bars = &simulation.find(symbol)?.bars;
-        if timeframe == Timeframe::OneMinute {
+        if matches!(timeframe, Timeframe::OneMinute | Timeframe::TwoMinutes) {
             let from = bars.len().saturating_sub(MINUTE_DAYS * BARS_PER_DAY);
             let now = simulation.now();
             return Ok(bars[from..].iter().flat_map(|bar| minutes(bar, now)).collect());
@@ -241,11 +241,13 @@ fn minutes(bar: &Bar, now: i64) -> Vec<Bar> {
     (0..count)
         .map(|i| {
             let (open, close) = (cents(price_at(i)), cents(price_at(i + 1)));
+            // Wicks of varying length, but never beyond the bar itself.
+            let wick = |share: f64| (bar.high - bar.low) * share;
             Bar {
                 time: bar.time + i as i64 * 60,
                 open,
-                high: open.max(close),
-                low: open.min(close),
+                high: cents(open.max(close) + wick([0.05, 0.12, 0.03, 0.1, 0.07][i])).min(bar.high),
+                low: cents(open.min(close) - wick([0.09, 0.04, 0.12, 0.05, 0.1][i])).max(bar.low),
                 close,
                 volume: (bar.volume / count as f64).round(),
             }

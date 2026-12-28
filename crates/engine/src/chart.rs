@@ -135,6 +135,14 @@ impl Chart {
     }
 }
 
+/// Puts finer bars in place of the newest ones of `bars`, from the first moment both cover.
+pub fn refine(bars: &[Bar], finer: &[Bar]) -> Vec<Bar> {
+    let from = finer.first().map_or(bars.len(), |first| bars.partition_point(|b| b.time < first.time));
+    let Some(split) = bars.get(from) else { return bars.to_vec() };
+    let finer = &finer[finer.partition_point(|b| b.time < split.time)..];
+    if finer.is_empty() { bars.to_vec() } else { [&bars[..from], finer].concat() }
+}
+
 fn set_last(line: &mut Vec<LinePoint>, point: LinePoint) {
     match line.last_mut() {
         Some(last) if last.time == point.time => *last = point,
@@ -217,6 +225,17 @@ mod tests {
         ];
         let chart = Chart::new(Timeframe::Day, &bars);
         assert_eq!(chart.bars(), [Bar { time: t, open: 5.0, high: 9.0, low: 3.0, close: 7.0, volume: 30.0 }]);
+    }
+
+    #[test]
+    fn finer_bars_replace_the_newest_ones() {
+        let bars: Vec<_> = (0..4).map(|i| flat(i * 300, 1.0, 1.0)).collect();
+        // Starts in the middle of the second bar, so only the third and fourth are complete.
+        let finer: Vec<_> = (7..20).map(|i| flat(i * 60, 2.0, 1.0)).collect();
+        let times: Vec<_> = refine(&bars, &finer).iter().map(|b| b.time).collect();
+        assert_eq!(times, [0, 300, 600, 660, 720, 780, 840, 900, 960, 1020, 1080, 1140]);
+        assert_eq!(refine(&bars, &[]), bars);
+        assert_eq!(refine(&bars, &finer[12..]), bars);
     }
 
     #[test]

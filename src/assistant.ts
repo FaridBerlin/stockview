@@ -8,9 +8,9 @@
 import { engine } from './engine';
 import { formatMarketTime, parseMarketTime } from './market-time';
 import type { Pane } from './pane';
-import { CANDLE_NAMES, RANGES } from './ranges';
+import { CANDLE_NAMES, MINUTES, RANGES } from './ranges';
 import {
-  DRAWING_COLORS, type Drawing, type DrawingColor, type MethodInfo, type Point, type Quote, type Range,
+  DRAWING_COLORS, isIntraday, type Drawing, type DrawingColor, type MethodInfo, type Point, type Quote, type Range,
   type StockInfo,
 } from './types';
 
@@ -113,9 +113,11 @@ export function createCommands(app: Controls): Record<string, Command> {
   };
 
   /** The start or end of a period. A day without a time counts in full. */
-  const period = ({ chart }: Pane, values: Values): [number, number] => {
+  const period = ({ chart, timeframe }: Pane, values: Values): [number, number] => {
     const [left, right] = chart.visibleTimes(0);
-    const start = values.from === undefined ? left : parseMarketTime(String(values.from)).time;
+    // The left edge may be inside a calculated bar, which then counts in full.
+    const bar = isIntraday(timeframe) ? MINUTES[timeframe] * 60 : 1;
+    const start = values.from === undefined ? Math.floor(Math.round(left) / bar) * bar : parseMarketTime(String(values.from)).time;
     const end = values.to === undefined ? right : parseMarketTime(String(values.to));
     const last = typeof end === 'number' ? end : end.wholeDay ? end.time + 86_399 : end.time;
     if (start > last) throw new Error('The period ends before it starts.');
@@ -158,7 +160,7 @@ export function createCommands(app: Controls): Record<string, Command> {
     const all = app.shown();
     return {
       symbol: symbol || null, name: app.stockName(symbol), range: pane.range,
-      candles: CANDLE_NAMES[pane.timeframe],
+      candles: CANDLE_NAMES[pane.chart.candleLength],
       price: price(pane),
       previous_close: app.quote(symbol)?.previousClose ?? null,
       ...(symbol ? { visible_from: formatMarketTime(left), visible_to: formatMarketTime(right), chart_covers: covers(pane) } : {}),
@@ -189,7 +191,7 @@ export function createCommands(app: Controls): Record<string, Command> {
       method: info.id,
       name: info.name,
       range: pane.range,
-      candles: CANDLE_NAMES[pane.timeframe],
+      calculated_from: CANDLE_NAMES[pane.timeframe],
       idea: info.idea,
       enter: info.entry,
       leave: info.exit,

@@ -1,7 +1,7 @@
 import type { AutoscaleInfo, IPrimitivePaneRenderer, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from 'lightweight-charts';
 import type { StockChart } from './chart';
 import { price } from './format';
-import { besideBox, spread } from './geometry';
+import { besideBox, includeNear, spreadWithin } from './geometry';
 import type { MethodLine, Setup } from './types';
 
 export interface MethodPalette {
@@ -49,13 +49,15 @@ export class MethodLayer {
     };
   }
 
-  /** Keeps the stop and target in view while the setup itself is. */
+  /** Keeps the entry, stop and target in view while the setup itself is, unless that would flatten the candles. */
   private priceRange(from: Logical, to: Logical): AutoscaleInfo | null {
     if (!this.detail) return null;
     const { time, until, entry, stop, target } = this.detail;
     if (this.chart.indexOf(until) < from || this.chart.indexOf(time) > to) return null;
-    const prices = [entry, stop, target ?? entry];
-    return { priceRange: { minValue: Math.min(...prices), maxValue: Math.max(...prices) } };
+    const candles = this.chart.priceRange(from, to);
+    if (!candles) return null;
+    const [minValue, maxValue] = includeNear(...candles, [entry, stop, target ?? entry]);
+    return { priceRange: { minValue, maxValue } };
   }
 
   private paint(ctx: CanvasRenderingContext2D): void {
@@ -147,13 +149,16 @@ export class MethodLayer {
       ctx.lineJoin = 'round';
       ctx.lineWidth = 4;
       ctx.strokeStyle = palette.surface;
-      const positions = spread(levels.map((l) => l.y), LABEL_HEIGHT);
-      const longest = Math.max(...levels.map((l) => ctx.measureText(l.text).width));
-      const x = besideBox(start.x, start.x + width, longest, this.chart.plotSize().width);
-      levels.forEach(({ color, text }, i) => {
-        ctx.strokeText(text, x, positions[i]!);
+      const { width: chartWidth, height } = this.chart.plotSize();
+      const positions = spreadWithin(levels.map((l) => l.y), LABEL_HEIGHT, height);
+      // An arrow shows where a price is that is above or below the visible part.
+      const texts = levels.map(({ y, text }) => (y < 0 ? `↑ ${text}` : y > height ? `↓ ${text}` : text));
+      const longest = Math.max(...texts.map((text) => ctx.measureText(text).width));
+      const x = besideBox(start.x, start.x + width, longest, chartWidth);
+      levels.forEach(({ color }, i) => {
+        ctx.strokeText(texts[i]!, x, positions[i]!);
         ctx.fillStyle = color;
-        ctx.fillText(text, x, positions[i]!);
+        ctx.fillText(texts[i]!, x, positions[i]!);
       });
       ctx.restore();
     };

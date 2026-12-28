@@ -1,7 +1,8 @@
 import {
-  CandlestickSeries, HistogramSeries, LineSeries, LineStyle, TickMarkType, createChart,
-  type IChartApi, type ISeriesApi, type Logical, type Time, type UTCTimestamp,
+  LineSeries, LineStyle, TickMarkType, createChart,
+  type IChartApi, type CustomSeriesWhitespaceData, type ISeriesApi, type Logical, type Time, type UTCTimestamp,
 } from 'lightweight-charts';
+import { CandleView, VolumeView, type BarItem, type CandleOptions } from './candles';
 import { indexToTime, timeToIndex, type XY } from './geometry';
 import { formatDate, formatDateTime, formatDay, formatMonth, formatTime, formatYear } from './market-time';
 import {
@@ -12,23 +13,21 @@ import {
 const cssColor = (name: string) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-const toLine = (points: LinePoint[]) =>
-  points.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }));
-
-const toCandle = ({ time, open, high, low, close }: Bar) =>
-  ({ time: time as UTCTimestamp, open, high, low, close });
-
-const toVolume = (b: Bar) => ({ time: b.time as UTCTimestamp, value: b.volume });
+const toItem = (bar: Bar): BarItem => ({ ...bar, time: bar.time as UTCTimestamp });
 
 /** Owns the price chart and converts between screen positions and prices/times. */
 export class StockChart {
   readonly api: IChartApi;
-  readonly candles: ISeriesApi<'Candlestick'>;
-  private readonly volume: ISeriesApi<'Histogram'>;
+  readonly candles: ISeriesApi<'Custom', Time, BarItem | CustomSeriesWhitespaceData<Time>, CandleOptions, Partial<CandleOptions>>;
+  private readonly volume: ISeriesApi<'Custom', Time, BarItem | CustomSeriesWhitespaceData<Time>>;
   private readonly overlays: Record<OverlayId, ISeriesApi<'Line'>>;
   private bars: Bar[] = [];
   private times: number[] = [];
   private timeframe: Timeframe = '1D';
+  /** When the newest calculated bar opened. */
+  private newest = 0;
+  /** The width of the range that was opened, and the free space on its right, in bars. */
+  private home = { width: 0, room: 0 };
 
   constructor(container: HTMLElement) {
     this.api = createChart(container, {
@@ -52,15 +51,16 @@ export class StockChart {
         timeFormatter: (time: Time) => this.formatBarTime(time as number),
       },
     });
-    this.candles = this.api.addSeries(CandlestickSeries, {});
+    this.candles = this.api.addCustomSeries(new CandleView(), {});
+    this.candles.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0.08 } });
     const line = { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false } as const;
     this.overlays = {
       sma20: this.api.addSeries(LineSeries, line),
       sma50: this.api.addSeries(LineSeries, line),
       vwap: this.api.addSeries(LineSeries, { ...line, lineStyle: LineStyle.Dashed }),
     };
-    this.volume = this.api.addSeries(
-      HistogramSeries,
+    this.volume = this.api.addCustomSeries(
+      new VolumeView(),
       { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false },
       1,
     );
@@ -87,8 +87,7 @@ export class StockChart {
       rightPriceScale: { borderColor: cssColor('--line') },
     });
     this.candles.applyOptions({
-      upColor: up, borderUpColor: up, wickUpColor: up,
-      downColor: down, borderDownColor: down, wickDownColor: down,
+      up, down,
       priceLineColor: cssColor('--ink-soft'),
     });
     this.overlays.sma20.applyOptions({ color: cssColor('--sma20') });
@@ -97,44 +96,86 @@ export class StockChart {
     this.volume.applyOptions({ color: cssColor('--volume') });
   }
 
-  setData({ bars, sma20, sma50, vwap, shown_from: from }: ChartData, timeframe: Timeframe): void {
-    this.bars = bars;
-    this.times = bars.map((b) => b.time);
-    this.timeframe = timeframe;
+  setData({ bars, finer, sma20, sma50, vwap, shown_from: from }: ChartData, timeframe: Timeframe): void {
+    this.bars = finer?.bars ?? bars;
+    this.times = this.bars.map((b) => b.time);
+    this.timeframe = finer?.timeframe ?? timeframe;
+    this.newest = bars.at(-1)?.time ?? 0;
     this.api.applyOptions({ timeScale: { timeVisible: isIntraday(timeframe) } });
-    this.candles.setData(bars.map(toCandle));
-    this.volume.setData(bars.map(toVolume));
-    this.overlays.sma20.setData(toLine(sma20));
-    this.overlays.sma50.setData(toLine(sma50));
-    this.overlays.vwap.setData(toLine(vwap));
+    const items = this.bars.map(toItem);
+    this.candles.setData(items);
+    this.volume.setData(items);
+    this.overlays.sma20.setData(this.toLine(sma20));
+    this.overlays.sma50.setData(this.toLine(sma50));
+    this.overlays.vwap.setData(this.toLine(vwap));
     this.candles.priceScale().applyOptions({ autoScale: true });
-    if (!bars.length) return;
-    const first = bars.findIndex((b) => b.time >= (from ?? 0));
-    const count = bars.length - Math.max(first, 0);
+    if (!this.bars.length) return;
+    const first = this.times.findIndex((time) => time >= (from ?? 0));
+    const count = this.bars.length - Math.max(first, 0);
     // On the right is room for new candles.
     const room = Math.max(1, count * 0.05);
-    this.api.timeScale().setVisibleLogicalRange({ from: bars.length - count, to: bars.length - 1 + room });
+    this.home = { width: count - 1 + room, room };
+    this.api.timeScale().setVisibleLogicalRange({ from: this.bars.length - count, to: this.bars.length - 1 + room });
   }
 
-  /** Redraws only the newest bar, or adds one. Returns whether it added one. */
+  /** Whether the user has not scrolled or zoomed since the chart was opened. */
+  get isHome(): boolean {
+    const range = this.api.timeScale().getVisibleLogicalRange();
+    if (!range) return true;
+    return Math.abs(range.to - range.from - this.home.width) < 1 && Math.abs(range.to - (this.bars.length - 1) - this.home.room) < 1;
+  }
+
+  /** Scrolls and zooms to where another chart of the same stock was. */
+  showTimes(from: number, to: number): void {
+    this.api.timeScale().setVisibleLogicalRange({ from: this.indexOf(from), to: this.indexOf(to) });
+  }
+
+  /**
+   * Lines have a value for each calculated bar. The library would make room for a candle at every
+   * time it is given, so each value goes to the first candle shown for its bar.
+   */
+  private toLine(points: LinePoint[]): { time: UTCTimestamp; value: number }[] {
+    const line: { time: UTCTimestamp; value: number }[] = [];
+    let i = 0;
+    for (const { time, value } of points) {
+      while (i < this.times.length && this.times[i]! < time) i++;
+      const at = this.times[i];
+      if (at === undefined) break;
+      if (line.at(-1)?.time === at) line.pop();
+      line.push({ time: at as UTCTimestamp, value });
+    }
+    return line;
+  }
+
+  /** Redraws only the newest candle, or adds one. Returns whether a new calculated bar has started. */
   update(tail: ChartTail): boolean {
-    const { bar } = tail;
+    const bar = tail.finer ?? tail.bar;
     const last = this.times.length - 1;
     if (last >= 0 && bar.time < this.times[last]!) return false;
-    const added = bar.time !== this.times[last];
-    if (!added) {
+    if (bar.time === this.times[last]) {
       this.bars[last] = bar;
     } else {
       this.bars.push(bar);
       this.times.push(bar.time);
     }
-    this.candles.update(toCandle(bar));
-    this.volume.update(toVolume(bar));
+    this.candles.update(toItem(bar));
+    this.volume.update(toItem(bar));
+    let first = this.times.length - 1;
+    while (first > 0 && this.times[first - 1]! >= tail.bar.time) first--;
     for (const id of ['sma20', 'sma50', 'vwap'] as const) {
       const value = tail[id];
-      if (value !== null) this.overlays[id].update({ time: bar.time as UTCTimestamp, value });
+      if (value !== null) this.overlays[id].update({ time: this.times[first] as UTCTimestamp, value });
     }
+    const added = tail.bar.time > this.newest;
+    this.newest = tail.bar.time;
     return added;
+  }
+
+  /** The lowest and highest price between two bar positions, or null without any bars there. */
+  priceRange(from: number, to: number): [number, number] | null {
+    const bars = this.bars.slice(Math.max(0, Math.ceil(from)), Math.floor(to) + 1);
+    if (!bars.length) return null;
+    return [Math.min(...bars.map((b) => b.low)), Math.max(...bars.map((b) => b.high))];
   }
 
   showOverlay(id: OverlayId, visible: boolean): void {
@@ -153,6 +194,9 @@ export class StockChart {
     const bar = this.bars[i];
     return bar && { bar, previous: this.bars[i - 1] };
   }
+
+  /** The length of the candles shown. */
+  get candleLength(): Timeframe { return this.timeframe; }
 
   formatBarTime(time: number): string {
     return isIntraday(this.timeframe) ? formatDateTime(time) : formatDate(time);

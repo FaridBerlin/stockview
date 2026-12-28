@@ -2,6 +2,7 @@ import type { StockChart } from './chart';
 import { $, el } from './dom';
 import { engine } from './engine';
 import { direction, price, signed } from './format';
+import { CANDLE_NAMES } from './ranges';
 import { MethodLayer, type MethodPalette } from './method-layer';
 import type { MethodInfo, MethodResult, Setup, Timeframe } from './types';
 
@@ -180,7 +181,8 @@ export class Methods {
       el('section', { className: 'rules' },
         el('p', { textContent: method.idea }),
         el('p', {}, el('b', { textContent: 'Enter: ' }), method.entry),
-        el('p', {}, el('b', { textContent: 'Leave: ' }), method.exit)),
+        el('p', {}, el('b', { textContent: 'Leave: ' }), method.exit),
+        el('p', { className: 'soft', textContent: `The rules use ${CANDLE_NAMES[this.on.timeframe()].toLowerCase()}, also when the chart shows shorter ones.` })),
       setup ? this.setupSection(setup, index) : el('section', {},
         el('h3', { textContent: 'No setup on this chart' }),
         el('p', { textContent: 'The entry rule was not met in the prices shown here.' })),
