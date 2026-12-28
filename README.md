@@ -110,7 +110,7 @@ Click a method at the left to see its lines, where its rules would have entered,
 | Fibonacci | 5 or 15 minutes, or 1 day | The price gives back half of a strong move and turns |
 | Support & resistance | 5 or 15 minutes, or 1 day | The price touches a level where it turned at least twice before, and turns again |
 
-Fibonacci levels appear once a move's end is confirmed, four candles after its high or low, because nobody could have drawn them earlier. The same goes for support and resistance. MACD is drawn in its own area below the volume. The Ichimoku cloud ends at the newest candle.
+Fibonacci shows one move at a time: the newest one in view, or the one that an earlier setup came from. Its levels appear once a move's end is confirmed, four candles after its high or low, because nobody could have drawn them earlier. The same goes for support and resistance. MACD is drawn in its own area below the volume. The Ichimoku cloud ends at the newest candle.
 
 These are common methods in no particular order, each with one simple set of rules. Traders use many variations. The rules only look at finished candles, and when a candle reaches both the stop and the target, the stop counts. Costs are left out. The exact rules are in `crates/engine/src/methods/rules.rs`.
 
@@ -132,7 +132,7 @@ Click twice to place a sloped line or rectangle, or press and drag. Double-click
 
 ## Commands for an assistant
 
-The app has commands to search and open stocks, change the period, show a trading method, measure a period, and draw or remove lines and text. With four charts, `chart` says which one a command is for. They are meant for an AI assistant, which is planned. The app does the calculations. No command can place orders, or read your Alpaca keys or positions.
+The app has commands to search and open stocks, change the period, show a trading method, show or hide the averages and VWAP, measure a period, and draw or remove lines and text. With four charts, `chart` says which one a command is for. They are meant for an AI assistant, which is planned. The app does the calculations. No command can place orders, or read your Alpaca keys or positions.
 
 While the app runs with `npm run dev`, other programs of yours on the same computer can use them:
 
@@ -141,6 +141,7 @@ npm run -s command
 npm run -s command -- open_stock '{"symbol":"HALO"}'
 npm run -s command -- set_layout '{"charts":4}'
 npm run -s command -- show_method '{"method":"openingRange","chart":"all"}'
+npm run -s command -- show_line '{"line":"all","show":"no"}'
 npm run -s command -- mark_high_and_low '{"from":"2026-12-01"}'
 ```
 

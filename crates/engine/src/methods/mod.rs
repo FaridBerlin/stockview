@@ -66,6 +66,16 @@ pub enum Look {
     Fast,
     Slow,
     Edge,
+    /// The averages and VWAP that every chart has look the same in a method.
+    Average20,
+    Average50,
+    Vwap,
+    /// Where a move ended.
+    End,
+    /// A price at which the method gives up.
+    Stop,
+    /// Helps to see where other lines come from.
+    Guide,
     /// The space between the two lines with this look is shaded.
     Cloud,
 }
@@ -83,6 +93,9 @@ pub struct MethodLine {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MethodResult {
     pub lines: Vec<MethodLine>,
+    /// If not empty, only one piece of each line is shown at a time. The first pieces apply from
+    /// the first time given here, and so on.
+    pub parts: Vec<i64>,
     /// Oldest first.
     pub setups: Vec<Setup>,
     pub summary: Summary,
@@ -241,10 +254,11 @@ impl Method {
         let bars = chart.bars();
         let finished = bars.iter().rposition(|b| bar_end(timeframe, b.time) <= now).map_or(0, |i| i + 1);
         let bars: &[Bar] = &bars[..finished];
-        let rules::Plan { lines, entries, leave } = rules::plan(self, bars);
+        let rules::Plan { lines, parts, entries, leave } = rules::plan(self, bars);
         let setups = trades::follow(bars, &entries, (timeframe != Timeframe::Day).then_some(now), &*leave);
         Some(MethodResult {
             lines,
+            parts,
             summary: Summary::of(&setups),
             setups,
             since: bars.first().map(|b| b.time),

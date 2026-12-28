@@ -19,6 +19,8 @@
   --sma20: #b87400;
   --sma50: #8a3fc7;
   --vwap: #2f5bd0;
+  --fast: #00859c;
+  --slow: #c2267a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -42,6 +44,8 @@
     --sma20: #c98500;
     --sma50: #a874e8;
     --vwap: #5b8def;
+    --fast: #1fa7be;
+    --slow: #ec5f9f;
   }
 }
 
@@ -94,9 +98,14 @@ button:disabled { cursor: default; opacity: 0.4; }
 .toggles label:has(:disabled) { opacity: 0.45; cursor: default; }
 .toggles input { margin: 0; accent-color: var(--accent); }
 .swatch { width: 16px; border-top: 3px solid; }
-.swatch.sma20 { color: var(--sma20); }
-.swatch.sma50 { color: var(--sma50); }
+.swatch.sma20, .swatch.average20 { color: var(--sma20); }
+.swatch.sma50, .swatch.average50 { color: var(--sma50); }
 .swatch.vwap, .swatch.edge { color: var(--vwap); border-top-style: dashed; }
+.swatch.fast { color: var(--fast); border-top-width: 2px; }
+.swatch.slow { color: var(--slow); }
+.swatch.end { color: var(--ink); }
+.swatch.stop { color: var(--draw-red); border-top-style: dashed; }
+.swatch.guide { color: var(--ink-soft); border-top-style: dotted; }
 .swatch.cloud { color: var(--ink-soft); }
 
 .status { margin-left: auto; font-size: 13px; color: var(--down); }

@@ -273,6 +273,11 @@ export class Pane {
     for (const id of ['sma20', 'sma50', 'vwap'] as const) this.chart.showOverlay(id, this.app.overlay(id, withMethod));
   }
 
+  /** Whether a line is on, and the chart has it. */
+  showsOverlay(id: OverlayId): boolean {
+    return this.app.overlay(id, this.methods.active !== null) && (id !== 'vwap' || this.hasVwap);
+  }
+
   get hasVwap(): boolean { return isIntraday(this.timeframe); }
 
   /** Something worth knowing that is not a problem. It goes away by itself. */

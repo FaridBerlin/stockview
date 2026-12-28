@@ -20,6 +20,8 @@ type Leave = Box<dyn Fn(usize, Side) -> bool>;
 /// A method's lines and entries, and its rule for leaving before the stop or target.
 pub struct Plan {
     pub lines: Vec<MethodLine>,
+    /// See `MethodResult::parts`.
+    pub parts: Vec<i64>,
     pub entries: Vec<Entry>,
     pub leave: Leave,
 }
@@ -46,7 +48,7 @@ pub fn plan(method: Method, bars: &[Bar]) -> Plan {
 
 impl Plan {
     fn new(lines: Vec<MethodLine>, entries: Vec<Entry>) -> Self {
-        Self { lines, entries, leave: Box::new(|_, _| false) }
+        Self { lines, parts: Vec::new(), entries, leave: Box::new(|_, _| false) }
     }
 }
 
@@ -129,7 +131,7 @@ fn vwap(bars: &[Bar]) -> (Line, MethodLine) {
         }
         pieces.push(piece);
     }
-    (values, MethodLine { name: "VWAP", look: Look::Fast, own_scale: false, pieces })
+    (values, MethodLine { name: "VWAP", look: Look::Vwap, own_scale: false, pieces })
 }
 
 /// `Buy` where `a` crosses above `b`, `Short` where it crosses below.
@@ -265,7 +267,7 @@ fn mean_reversion(bars: &[Bar]) -> Plan {
         .collect();
     let lines = vec![
         line("Upper band", Look::Edge, bars, &upper),
-        line("Middle", Look::Fast, bars, &middle),
+        line("Middle", Look::Average20, bars, &middle),
         line("Lower band", Look::Edge, bars, &lower),
     ];
     Plan::new(lines, entries)
@@ -285,8 +287,8 @@ fn trend_pullback(bars: &[Bar]) -> Plan {
         .map(|i| entry(bars, i, Side::Buy, behind(bars, i, 3, Side::Buy), 2.0))
         .collect();
     let lines = vec![
-        line("20-day average", Look::Fast, bars, &fast),
-        line("50-day average", Look::Slow, bars, &slow),
+        line("20-day average", Look::Average20, bars, &fast),
+        line("50-day average", Look::Average50, bars, &slow),
     ];
     Plan::new(lines, entries)
 }
@@ -308,17 +310,27 @@ fn breakout(bars: &[Bar]) -> Plan {
     let lines =
         vec![line("20-day high", Look::Edge, bars, &highest), line("10-day low", Look::Slow, bars, &lowest)];
     let closes = closes(bars);
-    Plan { lines, entries, leave: Box::new(move |i, _| lowest[i].is_some_and(|l| closes[i] < l)) }
+    Plan {
+        parts: Vec::new(),
+        lines,
+        entries,
+        leave: Box::new(move |i, _| lowest[i].is_some_and(|l| closes[i] < l)),
+    }
 }
 
 fn average_cross(bars: &[Bar]) -> Plan {
     let (fast, slow) = (math::sma(bars, 20), math::sma(bars, 50));
     let entries = buy_with_wide_stop(bars, 3.0, |i| Some(crossing(&fast, &slow, i)? == Side::Buy));
     let lines = vec![
-        line("20-day average", Look::Fast, bars, &fast),
-        line("50-day average", Look::Slow, bars, &slow),
+        line("20-day average", Look::Average20, bars, &fast),
+        line("50-day average", Look::Average50, bars, &slow),
     ];
-    Plan { lines, entries, leave: Box::new(move |i, _| crossing(&fast, &slow, i) == Some(Side::Short)) }
+    Plan {
+        parts: Vec::new(),
+        lines,
+        entries,
+        leave: Box::new(move |i, _| crossing(&fast, &slow, i) == Some(Side::Short)),
+    }
 }
 
 fn dip_buying(bars: &[Bar]) -> Plan {
@@ -329,7 +341,12 @@ fn dip_buying(bars: &[Bar]) -> Plan {
         line("200-day average", Look::Slow, bars, &long),
     ];
     let closes = closes(bars);
-    Plan { lines, entries, leave: Box::new(move |i, _| short[i].is_some_and(|s| closes[i] > s)) }
+    Plan {
+        parts: Vec::new(),
+        lines,
+        entries,
+        leave: Box::new(move |i, _| short[i].is_some_and(|s| closes[i] > s)),
+    }
 }
 
 /// A pivot and the levels around it, from the high, low and close of the day before.
@@ -389,7 +406,12 @@ fn macd(bars: &[Bar]) -> Plan {
         below("Signal line", Look::Slow, &signal),
         line("200-day average", Look::Edge, bars, &long),
     ];
-    Plan { lines, entries, leave: Box::new(move |i, _| crossing(&macd, &signal, i) == Some(Side::Short)) }
+    Plan {
+        parts: Vec::new(),
+        lines,
+        entries,
+        leave: Box::new(move |i, _| crossing(&macd, &signal, i) == Some(Side::Short)),
+    }
 }
 
 fn ichimoku(bars: &[Bar]) -> Plan {
@@ -489,17 +511,22 @@ fn fibonacci(bars: &[Bar]) -> Plan {
     const LEVELS: [(&str, f64); 6] =
         [("0%", 0.0), ("38.2%", 0.382), ("50%", 0.5), ("61.8%", 0.618), ("78.6%", 0.786), ("100%", 1.0)];
     let mut shown = LEVELS.map(|_| Vec::new());
-    let mut paths: Vec<Vec<LinePoint>> = Vec::new();
+    let (mut parts, mut paths) = (Vec::new(), Vec::new());
     let mut entries = Vec::new();
     for found in moves(bars) {
-        // A move that went on replaces its shorter version.
-        paths.pop_if(|p| p[0].time == bars[found.from.bar].time);
+        parts.push(bars[found.bars.start].time);
         paths.push(found.path(bars));
         let side = if found.to.kind == LevelKind::Resistance { Side::Buy } else { Side::Short };
         let sign = side.sign();
         for (pieces, (_, part)) in shown.iter_mut().zip(LEVELS) {
             let value = found.after_losing(part);
-            pieces.push(bars[found.bars.clone()].iter().map(|b| LinePoint { time: b.time, value }).collect());
+            // Drawn from the end of the move, although it is only known a little later.
+            pieces.push(
+                bars[found.to.bar..found.bars.end]
+                    .iter()
+                    .map(|b| LinePoint { time: b.time, value })
+                    .collect(),
+            );
         }
         let (near, half, stop) =
             (found.after_losing(0.382), found.after_losing(0.5), found.after_losing(0.786));
@@ -518,14 +545,18 @@ fn fibonacci(bars: &[Bar]) -> Plan {
     }
     let lines = LEVELS.into_iter().zip(shown).map(|((name, _), pieces)| {
         let look = match name {
-            "50%" | "61.8%" => Look::Fast,
-            "78.6%" => Look::Slow,
-            _ => Look::Edge,
+            "0%" => Look::End,
+            "38.2%" => Look::Edge,
+            "50%" => Look::Fast,
+            "61.8%" => Look::Slow,
+            // Where the stop goes.
+            "78.6%" => Look::Stop,
+            _ => Look::Guide,
         };
         MethodLine { name, look, own_scale: false, pieces }
     });
-    let path = MethodLine { name: "Move", look: Look::Edge, own_scale: false, pieces: paths };
-    Plan::new(std::iter::once(path).chain(lines).collect(), entries)
+    let path = MethodLine { name: "Move", look: Look::Guide, own_scale: false, pieces: paths };
+    Plan { parts, ..Plan::new(std::iter::once(path).chain(lines).collect(), entries) }
 }
 
 fn support_resistance(bars: &[Bar]) -> Plan {
@@ -780,6 +811,8 @@ mod tests {
         let Entry { bar, side, stop, target } = plan.entries[0];
         assert_eq!((bar, side, target), (36, Side::Buy, Some(141.0)));
         assert!((stop - (141.0 - 0.786 * 42.0)).abs() < 1e-9);
+        // Every line has one piece for each move.
+        assert!(plan.lines.iter().all(|l| l.pieces.len() == plan.parts.len()));
         // Too deep a fall ends it.
         let deep = after_a_rise(&[136.0, 131.0, 127.0, 123.0, 106.0, 121.0]);
         assert!(found(Method::Fibonacci, &deep).is_empty());

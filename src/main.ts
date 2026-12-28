@@ -44,9 +44,15 @@ const readPalette = (): Palette => ({
   surface: cssVar('--surface'),
 });
 const readMethodPalette = (): MethodPalette => ({
-  fast: cssVar('--sma20'),
-  slow: cssVar('--sma50'),
+  fast: cssVar('--fast'),
+  slow: cssVar('--slow'),
   edge: cssVar('--vwap'),
+  average20: cssVar('--sma20'),
+  average50: cssVar('--sma50'),
+  vwap: cssVar('--vwap'),
+  end: cssVar('--ink'),
+  stop: cssVar('--draw-red'),
+  guide: cssVar('--ink-soft'),
   cloud: cssVar('--ink-soft'),
   good: cssVar('--draw-green'),
   bad: cssVar('--draw-red'),
@@ -297,6 +303,18 @@ function renderRanges(): void {
   }));
 }
 
+function overlaysChanged(): void {
+  panes.forEach((p) => p.showOverlays());
+  saveLayout();
+}
+
+/** Shows or hides lines on every chart, with a method and without one. */
+function setOverlays(ids: readonly OverlayId[], on: boolean): void {
+  for (const id of ids) overlays[id] = { alone: on, withMethod: on };
+  overlaysChanged();
+  renderMethod();
+}
+
 /** The parts outside the charts that depend on the method of the chart in use. */
 function renderMethod(): void {
   methodList.mark(active.methods.active);
@@ -307,8 +325,7 @@ function renderMethod(): void {
       type: 'checkbox', checked: overlays[id][choice] && !unavailable, disabled: unavailable,
       onchange: () => {
         overlays[id][choice] = box.checked;
-        panes.forEach((p) => p.showOverlays());
-        saveLayout();
+        overlaysChanged();
       },
     });
     const swatch = el('span', { className: `swatch ${id}` });
@@ -707,6 +724,7 @@ const runCommand = () => commandRunner(createCommands({
   method: (id) => methodList.find(id),
   setLayout: async (next) => { if (next !== count) await setCount(next); },
   setAlike,
+  setOverlays,
   swapCharts,
   addToWatchlist: (stock, pane) => addStocks([stock], pane),
 }));

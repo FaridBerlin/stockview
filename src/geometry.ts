@@ -86,6 +86,12 @@ export function besideBox(left: number, right: number, length: number, chartWidt
   return Math.max(x, gap);
 }
 
+/** The position of the last part that applies at a time, or of the first one if none does yet. */
+export function partAt(starts: number[], time: number): number {
+  const next = starts.findIndex((start) => start > time);
+  return next < 0 ? starts.length - 1 : Math.max(next - 1, 0);
+}
+
 /** Above this width, candles look like blocks. */
 const SLIM = 14;
 

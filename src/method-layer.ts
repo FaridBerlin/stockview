@@ -1,20 +1,21 @@
 import type { AutoscaleInfo, IPrimitivePaneRenderer, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from 'lightweight-charts';
 import type { StockChart } from './chart';
 import { price } from './format';
-import { besideBox, includeNear, spreadWithin } from './geometry';
+import { besideBox, includeNear, partAt, spreadWithin } from './geometry';
 import type { MethodLine, Setup } from './types';
 
-export interface MethodPalette {
-  fast: string;
-  slow: string;
-  edge: string;
-  cloud: string;
+type Look = MethodLine['look'];
+
+export interface MethodPalette extends Record<Look, string> {
   good: string;
   bad: string;
   ink: string;
   surface: string;
 }
 
+const DASHES: Partial<Record<Look, number[]>> = { edge: [6, 4], vwap: [6, 4], stop: [10, 3, 2, 3], guide: [3, 4] };
+/** Lines are 2 pixels wide, except for these. */
+const WIDTHS: Partial<Record<Look, number>> = { fast: 1.5, slow: 2.5, guide: 1.5, cloud: 1 };
 const MARKER = 6;
 const LABEL_HEIGHT = 16;
 /** The least distance between the names of two levels. */
@@ -27,13 +28,18 @@ export class MethodLayer {
   private lines: MethodLine[] = [];
   private setups: Setup[] = [];
   private detail: Setup | undefined;
+  private parts: number[] = [];
+  /** The part to show. Left out: the newest one in view. */
+  private part: number | undefined;
   private repaint: () => void = () => {};
 
   constructor(private readonly chart: StockChart, private readonly palette: () => MethodPalette) {
     chart.candles.attachPrimitive(this.primitive());
   }
 
-  show(lines: MethodLine[], setups: Setup[], detail: Setup | undefined): void {
+  show(lines: MethodLine[], setups: Setup[], detail: Setup | undefined, parts: number[] = [], part?: number): void {
+    this.parts = parts;
+    this.part = part;
     const palette = this.palette();
     this.chart.showLower(lines.filter((l) => l.own_scale).map((l) => ({ points: l.pieces.flat(), color: palette[l.look] })));
     this.lines = lines.filter((l) => !l.own_scale);
@@ -71,13 +77,14 @@ export class MethodLayer {
     const [from, to] = this.chart.visibleTimes();
     const labels = this.detail && this.detail.until >= from ? this.paintSetup(ctx, this.detail, palette) : undefined;
 
+    const lines = this.shownLines(to);
     this.paintCloud(ctx, palette, from, to);
     ctx.save();
     ctx.lineJoin = 'round';
-    for (const line of this.lines) {
-      ctx.lineWidth = line.look === 'cloud' ? 1 : 2;
+    for (const line of lines) {
+      ctx.lineWidth = WIDTHS[line.look] ?? 2;
       ctx.strokeStyle = palette[line.look];
-      ctx.setLineDash(line.look === 'edge' ? [6, 4] : []);
+      ctx.setLineDash(DASHES[line.look] ?? []);
       for (const piece of line.pieces) {
         ctx.beginPath();
         for (const point of piece) {
@@ -89,12 +96,19 @@ export class MethodLayer {
       }
     }
     ctx.restore();
-    this.paintNames(ctx, palette, from, to);
+    this.paintNames(ctx, lines, palette, from, to);
 
     for (const setup of this.setups) {
       if (setup.time >= from && setup.time <= to) this.paintMarker(ctx, setup, palette);
     }
     labels?.();
+  }
+
+  /** The lines, with only one piece each if the method shows one part at a time. */
+  private shownLines(to: number): MethodLine[] {
+    if (!this.parts.length) return this.lines;
+    const part = this.part ?? partAt(this.parts, to);
+    return this.lines.map((line) => ({ ...line, pieces: line.pieces.slice(part, part + 1) }));
   }
 
   /** Shades the space between the two cloud lines, green where the first is the higher one. */
@@ -138,8 +152,8 @@ export class MethodLayer {
   }
 
   /** Writes the name and price of each level above the start of its newest visible piece. */
-  private paintNames(ctx: CanvasRenderingContext2D, palette: MethodPalette, from: number, to: number): void {
-    const names = this.lines.flatMap((line) => {
+  private paintNames(ctx: CanvasRenderingContext2D, lines: MethodLine[], palette: MethodPalette, from: number, to: number): void {
+    const names = lines.flatMap((line) => {
       const piece = line.pieces.filter((p) => p.length && p[0]!.time <= to && p.at(-1)!.time >= from).at(-1);
       if (!piece || piece.length < 2 || piece.some((p) => p.value !== piece[0]!.value)) return [];
       const start = this.chart.toScreen({ time: Math.max(piece[0]!.time, from), price: piece[0]!.value });
