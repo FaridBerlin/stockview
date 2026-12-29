@@ -5,7 +5,7 @@ import { $, el, setText } from './dom';
 import { startDrag } from './drag';
 import type { Palette, Tool } from './drawing-tools';
 import { engine } from './engine';
-import { describe, direction, money, price, signed } from './format';
+import { describe, direction, inWholeCurrency, money, quoted, signed, wholeCurrency } from './format';
 import type { MethodPalette } from './method-layer';
 import { MethodList } from './methods';
 import { Pane } from './pane';
@@ -19,6 +19,7 @@ import {
 } from './types';
 
 const stocks = new Map<string, StockInfo>();
+const currencyOf = (symbol: string) => stocks.get(symbol)?.currency ?? 'USD';
 let source: Source;
 let saved = savedFor('');
 let watchlist: string[] = [];
@@ -72,6 +73,7 @@ let panes: readonly Pane[] = [0, 1, 2, 3].map((slot) => new Pane(slot, {
   methodPalette: () => methodPalette,
   sourceId: () => source.id,
   stockName: (s) => stocks.get(s)?.name ?? '',
+  currency: currencyOf,
   quote: (s) => quotes.get(s),
   drawings: (s) => saved.drawings(s),
   saveDrawings: (pane, list) => {
@@ -465,7 +467,7 @@ function renderWatchlist(): void {
     refreshers.push(() => {
       const quote = quotes.get(s);
       const percent = quote ? ((quote.price - quote.previousClose) / quote.previousClose) * 100 : 0;
-      setText(last, quote ? price.format(quote.price) : 'No price');
+      setText(last, quote ? quoted(quote.price, currencyOf(s)) : 'No price');
       setText(change, quote ? `${signed(percent)}%` : '', direction(percent));
     });
     const open = el('button', { type: 'button', className: 'row', title: 'Click to show it on the chart in use, or drag it onto a chart',
@@ -500,7 +502,7 @@ async function findStock(query: string, exact: boolean): Promise<StockInfo | und
 
 const notFound = (missing: string[]) => source.id === 'sample'
   ? `No sample stock matches ${missing.join(', ')}. Real stocks need the Alpaca connection.`
-  : `No stock found for ${missing.join(', ')}. Only stocks on US exchanges are available.`;
+  : `No stock found for ${missing.join(', ')}.${source.europe ? '' : ' Only US stocks are available. For European ones, click Alpaca at the top right.'}`;
 
 /** Adds stocks to the watchlist, and opens the chart if it is a single one. */
 async function addStocks(added: StockInfo[], pane = active): Promise<void> {
@@ -522,7 +524,9 @@ const stockSearch = new StockSearch({
     ? el('span', {}, 'These companies are invented. ',
       el('button', { type: 'button', textContent: 'Connect Alpaca', onclick: () => { stockSearch.close(); $('source').click(); } }),
       ' to find real ones, such as Broadcom or Visa. It is free.')
-    : null,
+    : source.europe ? null : el('span', {}, 'These are US stocks. ',
+      el('button', { type: 'button', textContent: 'Add European ones', onclick: () => { stockSearch.close(); $('source').click(); } }),
+      ', such as Siemens or E.ON. It is free.'),
   pick: (stock) => addStocks([stock]),
   drag: (stock, e) => dragStock(e, stock.symbol, (pane) => {
     stockSearch.clear();
@@ -547,14 +551,14 @@ function renderPositions(): void {
   }
   const refreshers: (() => void)[] = [];
   /** The value and profit cells of one row, filled in by `result` on every refresh. */
-  const cells = (result: () => Result | undefined) => {
+  const cells = (currency: string, result: () => Result | undefined) => {
     const value = el('td');
     const profit = el('span');
     const percent = el('small');
     refreshers.push(() => {
       const r = result();
-      setText(value, r ? money.format(r.value) : 'No price');
-      setText(profit, r ? signed(r.profit) : '', direction(r?.profit ?? 0));
+      setText(value, r ? money(r.value, currency) : 'No price');
+      setText(profit, r ? signed(inWholeCurrency(r.profit, currency)) : '', direction(r?.profit ?? 0));
       setText(percent, r ? `${signed(r.percent)}%` : '', direction(r?.profit ?? 0));
     });
     return [value, el('td', {}, profit, percent)];
@@ -567,20 +571,27 @@ function renderPositions(): void {
     remove.setAttribute('aria-label', `Remove ${p.symbol} position`);
     return el('tr', {},
       el('td', {}, el('strong', { textContent: p.symbol }),
-        el('small', { textContent: `${p.shares.toLocaleString('en-US')} at ${price.format(p.buyPrice)}` })),
-      ...cells(() => {
+        el('small', { textContent: `${p.shares.toLocaleString('en-US')} at ${quoted(p.buyPrice, currencyOf(p.symbol))}` })),
+      ...cells(currencyOf(p.symbol), () => {
         const quote = quotes.get(p.symbol);
         return quote && positionResult(p, quote.price);
       }),
       el('td', {}, remove));
   };
-  const total = () => totalResult(positions, new Map([...quotes].map(([s, q]) => [s, q.price])));
+  /** Different currencies are not added up, because that would need exchange rates. */
+  const currencies = [...new Set(positions.map((p) => wholeCurrency(currencyOf(p.symbol))))];
+  const total = (currency: string) => () => totalResult(
+    positions.filter((p) => wholeCurrency(currencyOf(p.symbol)) === currency)
+      .map((p) => ({ ...p, buyPrice: inWholeCurrency(p.buyPrice, currencyOf(p.symbol)) })),
+    new Map([...quotes].map(([s, q]) => [s, inWholeCurrency(q.price, currencyOf(s))])),
+  );
   $('positions').replaceChildren(el('table', {},
     el('thead', {}, el('tr', {},
       el('th', { textContent: 'Stock' }), el('th', { textContent: 'Value' }),
       el('th', { textContent: 'Profit' }), el('th', {}, el('span', { className: 'sr-only', textContent: 'Remove' })))),
     el('tbody', {}, ...positions.map(row)),
-    el('tfoot', {}, el('tr', {}, el('td', { textContent: 'Total' }), ...cells(total), el('td'))),
+    el('tfoot', {}, ...currencies.map((c) => el('tr', {},
+      el('td', { textContent: currencies.length > 1 ? `Total ${c}` : 'Total' }), ...cells(c, total(c)), el('td')))),
   ));
   const refresh = () => refreshers.forEach((r) => r());
   refreshFigures.set('positions', refresh);
@@ -643,6 +654,7 @@ async function useSource(next: Source): Promise<void> {
   $('source').textContent = source.label;
   $('source').title = 'Change the price source';
   $('source').classList.toggle('is-sample', source.id === 'sample');
+  $('europe-credit').hidden = !source.europe;
 
   const listed = [...new Set([...watchlist, ...positions.map((p) => p.symbol)])];
   await loadNames(listed);
@@ -660,6 +672,7 @@ $('about').addEventListener('click', () => $<HTMLDialogElement>('about-dialog').
 const dialog = $<HTMLDialogElement>('source-dialog');
 const keyBox = $<HTMLInputElement>('alpaca-key');
 const secretBox = $<HTMLInputElement>('alpaca-secret');
+const europeKeyBox = $<HTMLInputElement>('europe-key');
 
 $('source').addEventListener('click', () => {
   const connected = source.id === 'alpaca';
@@ -668,6 +681,10 @@ $('source').addEventListener('click', () => {
   $('alpaca-connect').hidden = connected;
   $('alpaca-submit').hidden = connected;
   $('alpaca-disconnect').hidden = !connected;
+  $('europe').hidden = !connected;
+  $('europe-connect').hidden = source.europe;
+  $('europe-submit').hidden = source.europe;
+  $('europe-disconnect').hidden = !source.europe;
   dialog.showModal();
 });
 
@@ -675,11 +692,12 @@ $('source-close').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => {
   keyBox.value = '';
   secretBox.value = '';
+  europeKeyBox.value = '';
 });
 
 /** Runs a change of price source with the dialog's buttons locked, and closes it if that worked. */
 async function changeSource(change: () => Promise<Source>): Promise<void> {
-  const buttons = [$<HTMLButtonElement>('alpaca-submit'), $<HTMLButtonElement>('alpaca-disconnect')];
+  const buttons = ['alpaca-submit', 'alpaca-disconnect', 'europe-submit', 'europe-disconnect'].map((id) => $<HTMLButtonElement>(id));
   buttons.forEach((b) => { b.disabled = true; });
   setText($('alpaca-error'), '');
   try {
@@ -695,6 +713,11 @@ async function changeSource(change: () => Promise<Source>): Promise<void> {
 
 $('alpaca-form').addEventListener('submit', (e) => {
   e.preventDefault();
+  if (source.id === 'alpaca') {
+    if (source.europe) return;
+    if (!europeKeyBox.value.trim()) return setText($('alpaca-error'), 'Enter your Sparcero token.');
+    return void changeSource(() => engine.connectEurope(europeKeyBox.value));
+  }
   if (!keyBox.value.trim() || !secretBox.value.trim()) {
     setText($('alpaca-error'), 'Enter both the key and the secret.');
     return;
@@ -703,6 +726,7 @@ $('alpaca-form').addEventListener('submit', (e) => {
 });
 
 $('alpaca-disconnect').addEventListener('click', () => void changeSource(engine.disconnectAlpaca));
+$('europe-disconnect').addEventListener('click', () => void changeSource(engine.disconnectEurope));
 
 /** The sample data, for when the saved connection does not work. Nothing pretends to be real. */
 const SAMPLE: Source = {
@@ -710,6 +734,7 @@ const SAMPLE: Source = {
   label: 'Sample data',
   description: 'Invented companies and prices.',
   starterSymbols: ['NRDV', 'HALO', 'KEST', 'BRUN', 'TILT'],
+  europe: false,
   warning: null,
 };
 
@@ -719,6 +744,7 @@ const runCommand = () => commandRunner(createCommands({
   shown,
   state: () => ({ source: source.label, watchlist, alike: alike && count === 4 }),
   stockName: (s) => stocks.get(s)?.name ?? '',
+  currency: currencyOf,
   quote: (s) => quotes.get(s),
   methodIds: methodList.ids,
   method: (id) => methodList.find(id),

@@ -4,7 +4,7 @@ import {
 } from 'lightweight-charts';
 import { CandleView, VolumeView, type BarItem, type CandleOptions } from './candles';
 import { indexToTime, timeToIndex, type XY } from './geometry';
-import { formatDate, formatDateTime, formatDay, formatMonth, formatTime, formatYear } from './market-time';
+import { NEW_YORK, formatDate, formatDateTime, formatDay, formatMonth, formatTime, formatYear } from './market-time';
 import {
   isIntraday, type Bar, type ChartData, type ChartTail, type LinePoint, type OverlayId, type Point,
   type Timeframe,
@@ -29,6 +29,8 @@ export class StockChart {
   private readonly overlays: Record<OverlayId, ISeriesApi<'Line'>>;
   /** Lines in their own pane below the volume. The library removes the pane with its last line. */
   private lower: ISeriesApi<'Line'>[] = [];
+  /** The time zone that all times are shown in. */
+  zone = NEW_YORK;
   private bars: Bar[] = [];
   private times: number[] = [];
   private timeframe: Timeframe = '1D';
@@ -49,10 +51,10 @@ export class StockChart {
         lockVisibleTimeRangeOnResize: true,
         tickMarkFormatter: (time: Time, type: TickMarkType) => {
           const t = time as number;
-          if (type === TickMarkType.Year) return formatYear(t);
-          if (type === TickMarkType.Month) return formatMonth(t);
-          if (type === TickMarkType.DayOfMonth) return formatDay(t);
-          return formatTime(t);
+          if (type === TickMarkType.Year) return formatYear(t, this.zone);
+          if (type === TickMarkType.Month) return formatMonth(t, this.zone);
+          if (type === TickMarkType.DayOfMonth) return formatDay(t, this.zone);
+          return formatTime(t, this.zone);
         },
       },
       localization: {
@@ -104,9 +106,10 @@ export class StockChart {
     this.volume.applyOptions({ color: cssColor('--volume') });
   }
 
-  setData({ bars, finer, sma20, sma50, vwap, shown_from: from }: ChartData, timeframe: Timeframe): void {
+  setData({ zone, bars, finer, sma20, sma50, vwap, shown_from: from }: ChartData, timeframe: Timeframe): void {
     // Their times belong to the chart before.
     this.showLower([]);
+    this.zone = zone;
     this.bars = finer?.bars ?? bars;
     this.times = this.bars.map((b) => b.time);
     this.timeframe = finer?.timeframe ?? timeframe;
@@ -227,7 +230,7 @@ export class StockChart {
   get candleLength(): Timeframe { return this.timeframe; }
 
   formatBarTime(time: number): string {
-    return isIntraday(this.timeframe) ? formatDateTime(time) : formatDate(time);
+    return isIntraday(this.timeframe) ? formatDateTime(time, this.zone) : formatDate(time, this.zone);
   }
 
   /** The price pane's size, leaving out the axes and the volume pane. */

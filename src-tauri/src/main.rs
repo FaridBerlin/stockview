@@ -17,6 +17,8 @@ fn main() {
             market::start,
             market::connect_alpaca,
             market::disconnect_alpaca,
+            market::connect_europe,
+            market::disconnect_europe,
             market::search,
             market::describe,
             market::quotes,

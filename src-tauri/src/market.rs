@@ -12,7 +12,8 @@ use std::{
 use serde::Serialize;
 use stock_view_engine::{
     Alpaca, AlpacaOptions, Bar, Chart, ChartTail, Credentials, Feed, FeedError, FeedInfo, Level, Measure,
-    Method, MethodInfo, MethodResult, Quote, Range, SampleFeed, Stock, Timeframe, TrendLine, refine,
+    Method, MethodInfo, MethodResult, Quote, Range, SampleFeed, Sparcero, SparceroOptions, Stock, Timeframe,
+    TrendLine, WithEurope, refine,
 };
 use tauri::{State, ipc::Channel};
 
@@ -35,6 +36,8 @@ struct OpenChart {
 
 struct Inner {
     feed: Arc<dyn Feed>,
+    /// The same source without European stocks, to add or remove them.
+    base: Arc<dyn Feed>,
     /// The open charts. The window decides where each slot is shown.
     open: [Option<OpenChart>; CHARTS],
     /// The newest request for each slot. Older ones that finish later are ignored.
@@ -60,6 +63,8 @@ pub struct Source {
 #[derive(Clone, Serialize)]
 pub struct ChartReply {
     id: u64,
+    /// The time zone of the exchange.
+    zone: &'static str,
     /// Where the range that was asked for starts.
     shown_from: Option<i64>,
     #[serde(flatten)]
@@ -106,6 +111,7 @@ fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 impl Market {
     pub fn new(feed: Arc<dyn Feed>) -> Self {
         Self(Arc::new(Mutex::new(Inner {
+            base: Arc::clone(&feed),
             feed,
             open: Default::default(),
             newest: [0; CHARTS],
@@ -123,13 +129,18 @@ impl Market {
         Source { info: self.feed().info(), warning }
     }
 
-    fn switch_to(&self, feed: Arc<dyn Feed>) {
+    /// Switches to another source, with European stocks if `europe` is given.
+    fn switch_to(&self, base: Arc<dyn Feed>, europe: Option<Sparcero>) {
+        let feed = match europe {
+            Some(europe) => Arc::new(WithEurope::new(Arc::clone(&base), europe)),
+            None => Arc::clone(&base),
+        };
         let old = {
             let mut inner = lock(&self.0);
             inner.open = Default::default();
             // Charts still loading from the old source must not appear any more.
             inner.newest = [0; CHARTS];
-            std::mem::replace(&mut inner.feed, feed)
+            (std::mem::replace(&mut inner.feed, feed), std::mem::replace(&mut inner.base, base))
         };
         drop(old);
     }
@@ -167,7 +178,13 @@ impl Market {
         if inner.newest[slot] == id {
             inner.open[slot] = Some(OpenChart { id, symbol, chart: chart.clone(), finer });
         }
-        Ok(ChartReply { id, shown_from: range.start(market, timeframe, chart.bars()), chart, finer: shown })
+        Ok(ChartReply {
+            id,
+            zone: market.zone_name(),
+            shown_from: range.start(market, timeframe, chart.bars()),
+            chart,
+            finer: shown,
+        })
     }
 
     /// Runs `work` on an open chart with the market's time, unless another one took its slot.
@@ -175,7 +192,7 @@ impl Market {
         let (chart, now) = {
             let inner = lock(&self.0);
             let open = inner.open.iter().flatten().find(|open| open.id == id)?;
-            (open.chart.clone(), inner.feed.now())
+            (open.chart.clone(), inner.feed.now(&open.symbol))
         };
         Some(work(&chart, now))
     }
@@ -223,6 +240,17 @@ fn alpaca_options() -> AlpacaOptions {
     options
 }
 
+fn sparcero_options() -> SparceroOptions {
+    #[allow(unused_mut)]
+    let mut options = SparceroOptions::default();
+    #[cfg(debug_assertions)]
+    if let Ok(host) = std::env::var("STOCK_VIEW_TEST_SERVER") {
+        options.prices_url = format!("http://{host}/prices");
+        options.names_url = format!("http://{host}/names");
+    }
+    options
+}
+
 /// Connects with the saved keys, if there are any. Fails if that does not work, and then the
 /// sample data stays in use.
 #[tauri::command(async)]
@@ -234,7 +262,9 @@ pub fn start(market: State<'_, Market>) -> Result<Source, String> {
     // Without a password store there are no saved keys, which is the same as a first start.
     if let Ok(Some(credentials)) = keys::load() {
         let feed = Alpaca::connect(credentials, alpaca_options()).map_err(|e| e.to_string())?;
-        market.switch_to(Arc::new(feed));
+        let (europe, warning) = saved_europe();
+        market.switch_to(Arc::new(feed), europe);
+        return Ok(market.source(warning));
     }
     Ok(market.source(None))
 }
@@ -243,10 +273,12 @@ pub fn start(market: State<'_, Market>) -> Result<Source, String> {
 pub fn connect_alpaca(market: State<'_, Market>, key_id: &str, secret: &str) -> Result<Source, String> {
     let credentials = Credentials { key_id: key_id.trim().to_owned(), secret: secret.trim().to_owned() };
     let feed = Alpaca::connect(credentials.clone(), alpaca_options()).map_err(|e| e.to_string())?;
-    let warning = keys::save(&credentials).err().map(|reason| {
+    let unsaved = keys::save(&credentials).err().map(|reason| {
         format!("Your keys could not be saved, so you will need to enter them again next time. {reason}")
     });
-    market.switch_to(Arc::new(feed));
+    let (europe, warning) = saved_europe();
+    let warning = unsaved.or(warning);
+    market.switch_to(Arc::new(feed), europe);
     Ok(market.source(warning))
 }
 
@@ -256,7 +288,45 @@ pub fn disconnect_alpaca(market: State<'_, Market>) -> Source {
     let warning = keys::delete()
         .err()
         .map(|reason| format!("Your keys could not be removed from the password store. {reason}"));
-    market.switch_to(sample());
+    market.switch_to(sample(), None);
+    market.source(warning)
+}
+
+/// European stocks, if a key for them is saved. The rest works without them.
+fn saved_europe() -> (Option<Sparcero>, Option<String>) {
+    let Ok(Some(key)) = keys::load_europe() else { return (None, None) };
+    match Sparcero::connect(&key, sparcero_options()) {
+        Ok(europe) => (Some(europe), None),
+        Err(error) => {
+            (None, Some(format!("European stocks are missing. {error} Restart the app to try again.")))
+        }
+    }
+}
+
+/// Adds European stocks to the US ones.
+#[tauri::command(async)]
+pub fn connect_europe(market: State<'_, Market>, key: &str) -> Result<Source, String> {
+    let key = key.trim();
+    let base = Arc::clone(&lock(&market.0).base);
+    if base.info().id != "alpaca" {
+        return Err("Connect Alpaca first.".into());
+    }
+    let europe = Sparcero::connect(key, sparcero_options()).map_err(|e| e.to_string())?;
+    let warning = keys::save_europe(key).err().map(|reason| {
+        format!("Your key could not be saved, so you will need to enter it again next time. {reason}")
+    });
+    market.switch_to(base, Some(europe));
+    Ok(market.source(warning))
+}
+
+/// Forgets the key and goes back to US stocks only.
+#[tauri::command(async)]
+pub fn disconnect_europe(market: State<'_, Market>) -> Source {
+    let warning = keys::delete_europe()
+        .err()
+        .map(|reason| format!("Your key could not be removed from the password store. {reason}"));
+    let base = Arc::clone(&lock(&market.0).base);
+    market.switch_to(base, None);
     market.source(warning)
 }
 
@@ -265,7 +335,7 @@ pub fn search(market: State<'_, Market>, query: &str) -> Result<Vec<Stock>, Stri
     market.feed().search(query).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn describe(market: State<'_, Market>, symbols: Vec<String>) -> Vec<Stock> {
     market.feed().describe(&symbols)
 }
@@ -448,7 +518,7 @@ mod tests {
     fn switching_the_source_closes_the_chart() {
         let market = market();
         market.open(0, "NRDV".into(), Timeframe::Day, Timeframe::Day, Range::Day).unwrap();
-        market.switch_to(sample());
+        market.switch_to(sample(), None);
         assert!(lock(&market.0).open.iter().all(Option::is_none));
     }
 }

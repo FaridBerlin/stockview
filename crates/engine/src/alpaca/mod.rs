@@ -228,6 +228,7 @@ impl Feed for Alpaca {
             description: "Real US stock prices. Live trades come from one exchange, IEX, so live volume is \
                           lower than the full market's. Older prices include all US exchanges.",
             starter_symbols: &["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"],
+            europe: false,
         }
     }
 
@@ -235,7 +236,7 @@ impl Feed for Alpaca {
         MARKET
     }
 
-    fn now(&self) -> i64 {
+    fn now(&self, _symbol: &str) -> i64 {
         (self.shared.clock)()
     }
 

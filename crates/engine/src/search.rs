@@ -1,6 +1,6 @@
 use crate::Stock;
 
-const LIMIT: usize = 20;
+pub const LIMIT: usize = 20;
 
 /// The best matches for a symbol or company name, ignoring case. Among equally good matches, the
 /// stock with the higher `popularity` comes first. An empty query matches every stock.
@@ -23,11 +23,16 @@ pub fn search<'a>(
     found.into_iter().take(LIMIT).map(|(.., stock)| stock.clone()).collect()
 }
 
-/// How well a stock matches. Lower is better.
-fn quality(query: &str, stock: &Stock) -> Option<u8> {
+/// How well a stock matches a query in lower case. Lower is better.
+pub fn quality(query: &str, stock: &Stock) -> Option<u8> {
     let symbol = stock.symbol.to_lowercase();
     let name = stock.name.to_lowercase();
-    if symbol == query {
+    // European symbols end with their exchange, as in "sie.de", which few people type.
+    let ticker = match symbol.rsplit_once('.') {
+        Some((ticker, _)) if !stock.exchange.is_empty() => ticker,
+        _ => &symbol,
+    };
+    if symbol == query || ticker == query {
         Some(0)
     } else if symbol.starts_with(query) || name.starts_with(query) {
         Some(1)
@@ -51,7 +56,7 @@ mod tests {
             ("NVDA", "NVIDIA Corporation", 99.0),
             ("ZBRA", "Zebra Technologies", 1.0),
         ]
-        .map(|(symbol, name, popularity)| (Stock { symbol: symbol.into(), name: name.into() }, popularity));
+        .map(|(symbol, name, popularity)| (Stock::us(symbol, name), popularity));
         let popularity =
             |symbol: &str| stocks.iter().find(|(s, _)| s.symbol == symbol).map_or(0.0, |(_, p)| *p);
         search(query, stocks.iter().map(|(s, _)| s), popularity).into_iter().map(|s| s.symbol).collect()

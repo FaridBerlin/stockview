@@ -15,6 +15,13 @@ pub enum Market {
     NewYork,
     /// Xetra: 9:00 to 17:30, and on 30 December to 14:00.
     Frankfurt,
+    /// Euronext, Milan, Madrid and Vienna: 9:00 to 17:30 in Paris, and before Christmas and New Year to
+    /// 14:00. Lisbon and Dublin trade at the same moments.
+    Paris,
+    Stockholm,
+    Copenhagen,
+    Helsinki,
+    Oslo,
     /// The London Stock Exchange: 8:00 to 16:30, and before Christmas and New Year to 12:30.
     London,
 }
@@ -29,14 +36,25 @@ impl Market {
             Self::NewYork => New_York,
             Self::Frankfurt => Europe::Berlin,
             Self::London => Europe::London,
+            Self::Paris => Europe::Paris,
+            Self::Stockholm => Europe::Stockholm,
+            Self::Copenhagen => Europe::Copenhagen,
+            Self::Helsinki => Europe::Helsinki,
+            Self::Oslo => Europe::Oslo,
         }
+    }
+
+    /// The name of the time zone, such as `Europe/Berlin`.
+    pub fn zone_name(self) -> &'static str {
+        self.zone().name()
     }
 
     /// Hour and minute of the open, in local time.
     fn opening(self) -> (u32, u32) {
         match self {
             Self::NewYork => (9, 30),
-            Self::Frankfurt => (9, 0),
+            Self::Frankfurt | Self::Paris | Self::Stockholm | Self::Copenhagen | Self::Oslo => (9, 0),
+            Self::Helsinki => (10, 0),
             Self::London => (8, 0),
         }
     }
@@ -45,7 +63,9 @@ impl Market {
     pub const fn full_session(self) -> i64 {
         match self {
             Self::NewYork => clock(6, 30),
-            Self::Frankfurt | Self::London => clock(8, 30),
+            Self::Frankfurt | Self::London | Self::Paris | Self::Stockholm | Self::Helsinki => clock(8, 30),
+            Self::Copenhagen => clock(8, 0),
+            Self::Oslo => clock(7, 30),
         }
     }
 
@@ -54,6 +74,7 @@ impl Market {
         match self {
             Self::NewYork if closes_early_in_new_york(date) => clock(3, 30),
             Self::Frankfurt if (date.month(), date.day()) == (12, 30) => clock(5, 0),
+            Self::Paris if matches!((date.month(), date.day()), (12, 24 | 31)) => clock(5, 0),
             Self::London if closes_early_in_london(date) => clock(4, 30),
             _ => self.full_session(),
         }

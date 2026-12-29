@@ -86,7 +86,7 @@ export class StockSearch {
       const row = el('li', { id: `stock-match-${i}`, title: stock.name },
         el('strong', { textContent: stock.symbol }),
         el('span', { className: 'company', textContent: stock.name }),
-        el('small', { textContent: this.on.listed(stock.symbol) ? 'Added' : '' }));
+        el('small', { textContent: [stock.exchange, this.on.listed(stock.symbol) ? 'Added' : ''].filter(Boolean).join(' · ') }));
       row.setAttribute('role', 'option');
       row.addEventListener('pointermove', () => { if (this.active !== i) this.activate(i, false); });
       row.addEventListener('pointerdown', (e) => this.on.drag(stock, e));

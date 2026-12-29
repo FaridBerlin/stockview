@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkArguments, commandRunner, describeCommands } from '../src/assistant';
-import { formatMarketTime, parseMarketTime } from '../src/market-time';
+import { NEW_YORK, formatMarketTime, parseMarketTime } from '../src/market-time';
 
 const log: string[] = [];
 const commands = {
@@ -52,15 +52,16 @@ describe('assistant commands', () => {
   });
 });
 
-describe('New York time', () => {
+describe('market time', () => {
   it('reads what it writes, in summer and winter', () => {
-    for (const text of ['2026-07-01 09:30', '2026-12-23 15:55', '2026-03-08 12:00', '2026-01-01 00:00']) {
-      expect(formatMarketTime(parseMarketTime(text).time)).toBe(text);
+    for (const zone of [NEW_YORK, 'Europe/London', 'Europe/Berlin', 'Europe/Helsinki']) for (const text of ['2026-07-01 09:30', '2026-12-23 15:55', '2026-03-08 12:00', '2026-01-01 00:00']) {
+      expect(formatMarketTime(parseMarketTime(text, zone).time, zone)).toBe(text);
     }
-    expect(parseMarketTime('2026-12-23')).toEqual({ time: Date.UTC(2026, 11, 23, 5) / 1000, wholeDay: true });
+    expect(parseMarketTime('2026-12-23', NEW_YORK)).toEqual({ time: Date.UTC(2026, 11, 23, 5) / 1000, wholeDay: true });
+    expect(parseMarketTime('2026-12-23 09:00', 'Europe/Berlin').time).toBe(Date.UTC(2026, 11, 23, 8) / 1000);
   });
 
   it('refuses everything else', () => {
-    for (const text of ['yesterday', '2026-02-30', '2026-12-23 25:00', '']) expect(() => parseMarketTime(text)).toThrow('is not a time');
+    for (const text of ['yesterday', '2026-02-30', '2026-12-23 25:00', '']) expect(() => parseMarketTime(text, NEW_YORK)).toThrow('is not a time');
   });
 });

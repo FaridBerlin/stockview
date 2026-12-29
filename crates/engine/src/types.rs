@@ -57,6 +57,17 @@ impl Timeframe {
 pub struct Stock {
     pub symbol: String,
     pub name: String,
+    /// Empty for US stocks, whose exchange makes no difference here.
+    pub exchange: String,
+    /// An ISO code, or `GBX` for pence.
+    pub currency: String,
+}
+
+impl Stock {
+    /// A stock on one of the US exchanges.
+    pub fn us(symbol: impl Into<String>, name: impl Into<String>) -> Self {
+        Self { symbol: symbol.into(), name: name.into(), exchange: String::new(), currency: "USD".into() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

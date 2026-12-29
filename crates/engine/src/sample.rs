@@ -91,7 +91,7 @@ impl Series {
     }
 
     fn stock(&self) -> Stock {
-        Stock { symbol: self.symbol.to_owned(), name: self.name.to_owned() }
+        Stock::us(self.symbol, self.name)
     }
 }
 
@@ -147,6 +147,7 @@ impl Feed for SampleFeed {
             label: "Sample data",
             description: "Invented companies and prices. Time runs ten times faster than in a real market.",
             starter_symbols: &["NRDV", "HALO", "KEST", "BRUN", "TILT"],
+            europe: false,
         }
     }
 
@@ -154,7 +155,7 @@ impl Feed for SampleFeed {
         MARKET
     }
 
-    fn now(&self) -> i64 {
+    fn now(&self, _symbol: &str) -> i64 {
         self.lock().now()
     }
 
