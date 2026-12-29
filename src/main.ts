@@ -115,7 +115,6 @@ let panes: readonly Pane[] = [0, 1, 2, 3].map((slot) => new Pane(slot, {
       drop: (other) => swapCharts(pane, other),
     });
   },
-  closeMethod: (pane) => void showMethod(null, pane),
 }));
 /** The chart that the buttons, tools and lists work on. */
 let active: Pane = panes[0]!;

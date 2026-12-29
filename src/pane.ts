@@ -40,7 +40,6 @@ export interface Surroundings {
   enlarge(pane: Pane): void;
   /** The user pressed the mouse on the title of a chart, perhaps to drag it. */
   grabbed(pane: Pane, e: PointerEvent): void;
-  closeMethod(pane: Pane): void;
 }
 
 function enlargeButton(onclick: () => void): HTMLButtonElement {
@@ -93,10 +92,14 @@ export class Pane {
   /** The engine knows the chart by its slot, wherever it is shown. */
   constructor(readonly slot: number, private readonly app: Surroundings) {
     const panel = el('section', { className: 'method-panel', hidden: true });
+    const methodName = el('button', {
+      type: 'button', className: 'method-name', hidden: true, title: 'Rules and setups of this method',
+      ondblclick: (e) => e.stopPropagation(),
+    });
     panel.setAttribute('aria-label', 'Trading method');
     this.message.setAttribute('role', 'alert');
     const legend = el('header', { className: 'legend', ondblclick: () => app.enlarge(this) },
-      this.title, el('p', { className: 'price' }, this.last, this.today), enlargeButton(() => app.enlarge(this)), this.readout);
+      el('div', { className: 'heading' }, this.title, methodName), el('p', { className: 'price' }, this.last, this.today), enlargeButton(() => app.enlarge(this)), this.readout);
     legend.addEventListener('pointerdown', (e) => {
       if (!(e.target as HTMLElement).closest('button')) app.grabbed(this, e);
     });
@@ -108,7 +111,7 @@ export class Pane {
 
     this.chart = new StockChart(this.canvas);
     // Before the drawing tools, so the user's drawings are painted on top.
-    this.methods = new Methods(this.chart, panel, app.methodPalette, {
+    this.methods = new Methods(this.chart, methodName, panel, app.methodPalette, {
       chartId: () => this.chartId,
       timeframe: () => this.timeframe,
       fitChart: async () => {
@@ -125,7 +128,6 @@ export class Pane {
         this.showOverlays();
         app.methodChanged(this);
       },
-      close: () => app.closeMethod(this),
       hidden: app.hidden,
       hiddenChanged: app.hiddenChanged,
       error: (reason) => this.showMessage(`Could not apply this method. ${describe(reason)}`),
