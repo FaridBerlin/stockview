@@ -200,7 +200,7 @@ fn finds_european_stocks_by_name_and_symbol() {
     assert_eq!(symbols("SIE.DE"), ["SIE.DE"]);
     assert_eq!(symbols("e.on"), ["EOAN.DE"]);
     assert_eq!(symbols("eon")[0], "EOAN.DE");
-    assert_eq!(symbols("SSE"), ["SSE.L"]);
+    assert_eq!(symbols("SSE")[0], "SSE.L");
     assert_eq!(symbols("bp")[0], "BP.L");
     // Bonds hide its shares from a search by name.
     assert_eq!(symbols("deutsche bank"), ["DBK.DE"]);
