@@ -24,6 +24,8 @@ const DAY: i64 = 86_400;
 const SIEMENS: &str = "DE0007236101";
 const EON: &str = "DE000ENAG999";
 const SSE: &str = "GB0007908733";
+const BP: &str = "GB0007980591";
+const BOND: &str = "XS0000000000";
 
 fn instrument(isin: &str) -> Value {
     let ticker = |mic: &str, ticker: &str, currency: &str, name: &str| json!({ "mic": mic, "operating_mic": mic, "ticker": ticker, "currency": currency, "name": name, "origin": "exchange" });
@@ -31,20 +33,25 @@ fn instrument(isin: &str) -> Value {
         SIEMENS => (
             "SIEMENS AG-REG",
             json!([
-                ticker("XWBO", "SIEM", "EUR", "SIEMENS AG"),
-                ticker("XETR", "SIE", "EUR", "SIEMENS AG NA O.N."),
+                ticker("XWBO", "SIE", "EUR", "SIEMENS AG"),
+                ticker("XMIL", "1SIE", "EUR", "SIEMENS"),
+                ticker("XETR", "SIE", "EUR", "SIEMENS AG  NA O.N."),
                 ticker("BCXE", "SIEd", "EUR", "SIEMENS AG"),
             ]),
         ),
         EON => ("E.ON SE", json!([ticker("XETR", "EOAN", "EUR", "E.ON SE NA O.N.")])),
         SSE => (
             "SSE PLC",
-            json!([ticker("XLON", "SSE", "GBP", "SSE PLC"), ticker("XLON", "SSE", "GBX", "SSE PLC")]),
+            json!([ticker("XFRA", "SCT", "EUR", "SSE PLC"), ticker("XLON", "SSE", "GBX", "SSE PLC")]),
+        ),
+        BP => (
+            "BP PLC",
+            json!([ticker("XETR", "BPE5", "EUR", "BP PLC"), ticker("XLON", "BP/", "GBX", "BP PLC")]),
         ),
         // A bond without a ticker.
         _ => ("SIEMENS FINANCIERINGSMAT", json!([])),
     };
-    json!({ "isin": isin, "resolved": { "name": name, "ticker": "X" }, "status": "ok", "tickers": tickers })
+    json!({ "isin": isin, "resolved": { "name": name, "ticker": "X", "security_type": "Common Stock", "security_type2": "Common Stock" }, "status": "ok", "tickers": tickers })
 }
 
 fn candles(query: &str, later: bool) -> Value {
@@ -69,7 +76,7 @@ fn candles(query: &str, later: bool) -> Value {
         (vec![row(yesterday, 95.0), row(close - 300, 98.0), row(close + 300, 100.0), row(OPEN, 107.0)], false)
     };
     let series: Vec<_> =
-        [("XETR", SIEMENS, "EUR"), ("XETR", EON, "EUR"), ("XLON", SSE, "GBP"), ("XLON", SSE, "GBX")]
+        [("XETR", SIEMENS, "EUR"), ("XETR", EON, "EUR"), ("XLON", SSE, "USD"), ("XLON", SSE, "GBP")]
             .into_iter()
             .filter(|(mic, isin, _)| query.contains(&format!("{mic}:{isin}")))
             .map(|(mic, isin, currency)| {
@@ -86,18 +93,32 @@ fn candles(query: &str, later: bool) -> Value {
 
 fn answer(path: &str, later: bool) -> (u16, Value) {
     let (route, query) = path.split_once('?').unwrap_or((path, ""));
-    let ticker = |isins: &[&str]| json!({ "count": isins.len(), "isins": isins, "tickers": isins.iter().map(|i| json!({ "isin": i })).collect::<Vec<_>>() });
+    let ticker = |isins: &[&str]| {
+        let found: Vec<_> = isins.iter().map(|i| json!({ "isin": i })).collect();
+        let list = if query.contains("mic=") { "tickers" } else { "listings" };
+        json!({ "count": isins.len(), "isins": isins, list: found })
+    };
     let body = match route {
         "/prices/cgi/exchange-list/" => json!([]),
         "/prices/cgi/candles/" => candles(query, later),
-        "/names/ticker/SIE" => ticker(&[SIEMENS]),
+        "/names/ticker/SIE" | "/names/ticker/1SIE" => ticker(&[SIEMENS]),
         "/names/ticker/EOAN" => ticker(&[EON]),
         "/names/ticker/SSE" => ticker(&[SSE]),
+        "/names/ticker/BP/" => ticker(&[BP]),
         "/names/search" if query.contains("name=siemens") => {
-            json!({ "results": [{ "isin": "XS0000000000" }, { "listing": { "isin": SIEMENS } }] })
+            json!({ "results": [
+                { "isin": BOND, "security_type": "EURO MTN", "security_type2": "Corp" },
+                { "isin": SIEMENS, "security_type": "Common Stock", "security_type2": "Common Stock" },
+            ] })
         }
         "/names/search" if query.contains("name=e.on") => json!({ "results": [{ "isin": EON }] }),
-        "/names/search" => return (404, json!({ "error": "not_found" })),
+        "/names/search" => {
+            let name = query.split('&').find_map(|p| p.strip_prefix("name=")).unwrap();
+            if name.len() < 3 {
+                return (400, json!({ "error": "name_too_short" }));
+            }
+            json!({ "count": 0, "results": [] })
+        }
         "/names/isin" => {
             let isins = query.split('&').find_map(|p| p.strip_prefix("isins=")).unwrap();
             let data: serde_json::Map<_, _> =
@@ -172,12 +193,17 @@ fn refuses_a_wrong_key() {
 fn finds_european_stocks_by_name_and_symbol() {
     let (feed, _) = europe();
     let symbols = |q| feed.search(q).unwrap().into_iter().map(|s| s.symbol).collect::<Vec<_>>();
-    // The exchange of the company's country comes first, and the bond is left out.
-    assert_eq!(symbols("Siemens"), ["SIE.DE", "SIEM.VI"]);
-    assert_eq!(symbols("sie"), ["SIE.DE", "SIEM.VI"]);
+    // Listed on the exchange of the company's country only, and without the bond.
+    assert_eq!(symbols("Siemens"), ["SIE.DE", "ENR.DE", "SHL.DE"]);
+    assert_eq!(symbols("sie")[0], "SIE.DE");
+    assert_eq!(symbols("1SIE.MI"), ["1SIE.MI"]);
     assert_eq!(symbols("SIE.DE"), ["SIE.DE"]);
     assert_eq!(symbols("e.on"), ["EOAN.DE"]);
+    assert_eq!(symbols("eon")[0], "EOAN.DE");
     assert_eq!(symbols("SSE"), ["SSE.L"]);
+    assert_eq!(symbols("bp")[0], "BP.L");
+    // Bonds hide its shares from a search by name.
+    assert_eq!(symbols("deutsche bank"), ["DBK.DE"]);
     // US stocks are still there.
     assert_eq!(symbols("NRDV")[0], "NRDV");
 }
@@ -251,4 +277,21 @@ fn live_updates_continue_a_chart_without_counting_twice() {
     let rebuilt =
         Chart::new(market, Timeframe::OneMinute, &feed.history("SIE.DE", Timeframe::OneMinute).unwrap());
     assert_eq!(chart.bars(), rebuilt.bars());
+}
+
+#[test]
+fn shows_london_prices_in_pence() {
+    let (feed, _) = europe();
+    let quote = feed.quotes(&["SSE.L".into()]).unwrap().remove(0);
+    assert_eq!((quote.price, quote.previous_close), (11_000.0, 10_000.0));
+    let bars = feed.history("SSE.L", Timeframe::FiveMinutes).unwrap();
+    assert_eq!(bars.last().unwrap().close, 10_600.0);
+    assert_eq!(bars.last().unwrap().volume, 100.0);
+}
+
+#[test]
+fn finds_london_tickers_that_end_with_a_slash() {
+    let (feed, _) = europe();
+    let found = feed.describe(&["BP.L".into()]);
+    assert_eq!((found[0].symbol.as_str(), found[0].currency.as_str()), ("BP.L", "GBX"));
 }

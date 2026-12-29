@@ -41,6 +41,8 @@ pub fn quality(query: &str, stock: &Stock) -> Option<u8> {
     } else {
         name.contains(query).then_some(3)
     }
+    // "eon" also finds "E.ON".
+    .or_else(|| name.replace('.', "").starts_with(query).then_some(1))
 }
 
 #[cfg(test)]

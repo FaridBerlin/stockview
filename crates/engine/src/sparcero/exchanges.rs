@@ -51,7 +51,8 @@ pub fn split(symbol: &str) -> Option<(String, &'static Exchange)> {
     (!ticker.is_empty()).then(|| (ticker.to_uppercase().replace('-', " "), exchange))
 }
 
-/// Scandinavian tickers contain a space, as in `MAERSK B`, which becomes `MAERSK-B.CO`.
+/// Tickers can contain a space, as in `MAERSK B`, which becomes `MAERSK-B.CO`. In London some contain a
+/// slash, and those of two letters end with one: `BT/A` becomes `BT-A.L`, and `BP/` becomes `BP.L`.
 pub fn symbol(ticker: &str, exchange: &Exchange) -> String {
-    format!("{}.{}", ticker.to_uppercase().replace(' ', "-"), exchange.suffix)
+    format!("{}.{}", ticker.trim_end_matches('/').to_uppercase().replace([' ', '/'], "-"), exchange.suffix)
 }

@@ -12,6 +12,8 @@ const MAX_BODY: u64 = 64 * 1024 * 1024;
 /// How many instruments one request may ask for.
 pub const MOST_ISINS: usize = 200;
 pub const MOST_PAIRS: usize = 100;
+/// Shorter names are refused.
+const SHORTEST_NAME: usize = 3;
 
 /// Sparcero's two services: prices by ISIN, and the names and tickers that belong to an ISIN.
 pub struct Rest {
@@ -36,6 +38,43 @@ pub struct Instrument {
 #[derive(Debug, Clone, Deserialize)]
 struct Resolved {
     name: Option<String>,
+    #[serde(flatten)]
+    kind: Kind,
+}
+
+/// What Bloomberg calls the kind of an instrument. Missing if it is unknown.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Kind {
+    security_type: Option<String>,
+    security_type2: Option<String>,
+}
+
+impl Kind {
+    /// Whether it is a share or an ETF, not a bond, a fund or a warrant.
+    fn is_share(&self) -> bool {
+        const SHARES: [&str; 5] =
+            ["Common Stock", "Preference", "Depositary Receipt", "REIT", "Partnership Shares"];
+        self.security_type.as_deref() == Some("ETP")
+            || self.security_type2.as_deref().is_none_or(|kind| SHARES.contains(&kind))
+    }
+}
+
+/// What a search by name or ticker found. Which list is used depends on the kind of search.
+#[derive(Default, Deserialize)]
+struct Matches {
+    #[serde(default)]
+    results: Vec<Match>,
+    #[serde(default)]
+    listings: Vec<Match>,
+    #[serde(default)]
+    tickers: Vec<Match>,
+}
+
+#[derive(Deserialize)]
+struct Match {
+    isin: String,
+    #[serde(flatten)]
+    kind: Kind,
 }
 
 /// What an instrument is called on one exchange.
@@ -48,6 +87,10 @@ pub struct Ticker {
 }
 
 impl Instrument {
+    pub fn is_share(&self) -> bool {
+        self.resolved.as_ref().is_none_or(|r| r.kind.is_share())
+    }
+
     pub fn name(&self) -> Option<&str> {
         self.resolved.as_ref()?.name.as_deref()
     }
@@ -106,21 +149,30 @@ impl Rest {
         self.get::<Value>(&format!("{}/cgi/exchange-list/", self.prices_url), &[]).map(drop)
     }
 
-    /// The ISINs behind a ticker, on one exchange or on all.
+    /// The ISINs of shares with a ticker, on one exchange or on all.
     pub fn isins_of_ticker(&self, ticker: &str, mic: Option<&str>) -> Result<Vec<String>, FeedError> {
-        let query: Vec<_> = mic.map(|mic| ("mic", mic)).into_iter().collect();
+        let mut query = vec![("limit", "500")];
+        query.extend(mic.map(|mic| ("mic", mic)));
         self.isins(&format!("{}/ticker/{}", self.names_url, escape(ticker)), &query)
     }
 
-    /// The ISINs of instruments whose name starts with `name`.
+    /// The ISINs of shares whose name starts with `name`. Bonds can crowd some out, because Sparcero
+    /// returns no more than 100 instruments.
     pub fn isins_of_name(&self, name: &str) -> Result<Vec<String>, FeedError> {
+        if name.chars().count() < SHORTEST_NAME {
+            return Ok(Vec::new());
+        }
         self.isins(&format!("{}/search", self.names_url), &[("name", name), ("limit", "100")])
     }
 
     fn isins(&self, url: &str, query: &[(&str, &str)]) -> Result<Vec<String>, FeedError> {
+        let Matches { results, listings, tickers } = self.get(url, query)?.unwrap_or_default();
         let mut found = Vec::new();
-        // Nothing found can also be reported as an error.
-        collect_isins(&self.get::<Value>(url, query)?.unwrap_or_default(), &mut found);
+        for Match { isin, kind } in [results, listings, tickers].into_iter().flatten() {
+            if kind.is_share() && !found.contains(&isin) {
+                found.push(isin);
+            }
+        }
         Ok(found)
     }
 
@@ -219,39 +271,15 @@ pub fn currency(code: &str) -> String {
     if matches!(code, "GBp" | "GBx" | "GBX") { "GBX".into() } else { code.to_uppercase() }
 }
 
-/// Escapes a part of an address. Tickers are short, so only what is certainly safe stays as it is.
+/// Escapes a ticker for an address. Sparcero wants a slash, as in `BT/A`, as it is.
 fn escape(text: &str) -> String {
     text.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") })
-        .collect()
-}
-
-/// Every ISIN in an answer, in the order given. How the answers to a search are nested is not documented.
-fn collect_isins(value: &Value, found: &mut Vec<String>) {
-    match value {
-        Value::Array(items) => items.iter().for_each(|item| collect_isins(item, found)),
-        Value::Object(fields) => {
-            for (name, field) in fields {
-                match field.as_str() {
-                    Some(isin) if name == "isin" => add_isin(isin, found),
-                    _ if name == "isins" => {
-                        field
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .for_each(|isin| add_isin(isin, found));
-                    }
-                    _ => collect_isins(field, found),
-                }
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b == b'/' {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
             }
-        }
-        _ => {}
-    }
-}
-
-fn add_isin(isin: &str, found: &mut Vec<String>) {
-    if !found.iter().any(|f| f == isin) {
-        found.push(isin.to_owned());
-    }
+        })
+        .collect()
 }

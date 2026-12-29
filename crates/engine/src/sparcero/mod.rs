@@ -4,6 +4,7 @@
 //! makes candles of them. It knows stocks by ISIN, so tickers are looked up first.
 
 mod exchanges;
+mod known;
 mod rest;
 
 use std::{
@@ -15,6 +16,7 @@ use std::{
 
 use chrono::DateTime;
 use exchanges::{EXCHANGES, Exchange};
+use known::{KNOWN, known};
 use rest::{Instrument, MOST_ISINS, MOST_PAIRS, Period, Rest, Series};
 
 use crate::{
@@ -100,9 +102,27 @@ impl Listing {
     }
 
     /// The bars that belong to this listing, in the currency it is quoted in.
-    fn pick<'a>(&self, series: &'a [Series]) -> Option<&'a Series> {
-        let mine = || series.iter().filter(|s| s.isin == self.isin && s.mic == self.exchange.mic);
-        mine().find(|s| s.currency == self.stock.currency)
+    fn pick(&self, series: &[Series]) -> Option<Series> {
+        let find = |currency: &str| {
+            series
+                .iter()
+                .find(|s| s.isin == self.isin && s.mic == self.exchange.mic && s.currency == currency)
+        };
+        if let Some(found) = find(&self.stock.currency) {
+            return Some(found.clone());
+        }
+        if self.stock.currency != "GBX" {
+            return None;
+        }
+        // London quotes this stock in pence, but Sparcero has its prices in pounds.
+        let mut found = find("GBP")?.clone();
+        let pence = |pounds: f64| (pounds * 1e6).round() / 1e4;
+        for bar in &mut found.bars {
+            for price in [&mut bar.open, &mut bar.high, &mut bar.low, &mut bar.close] {
+                *price = pence(*price);
+            }
+        }
+        Some(found)
     }
 }
 
@@ -146,6 +166,23 @@ fn daily(market: Market, bars: &[Bar]) -> Vec<Bar> {
     bars.iter().map(|b| Bar { time: open(b.time), ..*b }).collect()
 }
 
+/// Large companies that match a search.
+fn known_matches(query: &str) -> Vec<Stock> {
+    KNOWN
+        .iter()
+        .filter_map(|(symbol, name)| {
+            let (_, exchange) = exchanges::split(symbol)?;
+            let stock = Stock {
+                symbol: (*symbol).into(),
+                name: (*name).into(),
+                exchange: exchange.name.into(),
+                currency: exchange.currency.into(),
+            };
+            quality(query, &stock).map(|_| stock)
+        })
+        .collect()
+}
+
 /// Trades that change a chart in the same way as the whole candle.
 fn as_trades(bar: &Bar) -> [Trade; 4] {
     let trade = |price, size| Trade { time: bar.time, price, size };
@@ -156,15 +193,21 @@ impl Shared {
     /// The listings of an instrument on the exchanges that the app knows.
     fn listings_of(isin: &str, instrument: &Instrument) -> Vec<Listing> {
         let mut found: Vec<Listing> = Vec::new();
+        if !instrument.is_share() {
+            return found;
+        }
         for entry in &instrument.tickers {
             let Some(ticker) = entry.ticker.as_deref().filter(|t| !t.is_empty()) else { continue };
             let mic = entry.operating_mic.as_deref();
             let Some(exchange) = EXCHANGES.iter().find(|e| Some(e.mic) == mic) else { continue };
             let currency = entry.currency.as_deref().filter(|c| !c.is_empty()).map(rest::currency);
+            let symbol = exchanges::symbol(ticker, exchange);
+            let name = known(&symbol).map(|(_, name)| name).or(entry.name.as_deref()).or(instrument.name());
             let listing = Listing {
                 stock: Stock {
-                    symbol: exchanges::symbol(ticker, exchange),
-                    name: entry.name.as_deref().or(instrument.name()).unwrap_or(ticker).to_owned(),
+                    // Exchanges fill names up with spaces.
+                    name: name.unwrap_or(ticker).split_whitespace().collect::<Vec<_>>().join(" "),
+                    symbol,
                     exchange: exchange.name.into(),
                     currency: currency.unwrap_or_else(|| exchange.currency.into()),
                 },
@@ -192,7 +235,10 @@ impl Shared {
         }
         let unknown = || FeedError::UnknownSymbol(symbol.to_owned());
         let (ticker, exchange) = exchanges::split(symbol).ok_or_else(unknown)?;
-        let isins = self.rest.isins_of_ticker(&ticker, Some(exchange.mic))?;
+        let mut isins = self.rest.isins_of_ticker(&ticker, Some(exchange.mic))?;
+        if isins.is_empty() && exchange.market == Market::London {
+            isins = self.rest.isins_of_ticker(&format!("{ticker}/"), Some(exchange.mic))?;
+        }
         let found: Vec<_> = self
             .rest
             .instruments(&isins)?
@@ -232,14 +278,17 @@ impl Shared {
                 found.extend(Self::listings_of(isin, instrument));
             }
         }
+        let place = |l: &Listing| known(&l.stock.symbol).map_or(usize::MAX, |(place, _)| place);
         let order = |l: &Listing| EXCHANGES.iter().position(|e| e.mic == l.exchange.mic);
         // A company's own exchange comes before others that trade it too.
-        let rank =
-            |l: &Listing| Some((quality(query, &l.stock)?, !l.is_home(), order(l), l.stock.symbol.clone()));
+        let rank = |l: &Listing| {
+            Some((quality(query, &l.stock)?, place(l), !l.is_home(), order(l), l.stock.symbol.clone()))
+        };
         found.retain(|l| rank(l).is_some());
         found.sort_by_cached_key(rank);
+        // Each company once. Its other listings are found by their own symbols.
         let mut seen = HashSet::new();
-        found.retain(|l| seen.insert(l.stock.symbol.clone()));
+        found.retain(|l| seen.insert(l.isin.clone()));
         found.truncate(LIMIT);
         self.remember(&found);
         lock(&self.searches).insert(query.to_owned(), found.clone());
@@ -248,7 +297,7 @@ impl Shared {
 
     fn series(&self, listing: &Listing, interval: &str, period: &Period) -> Result<Vec<Bar>, FeedError> {
         let series = self.rest.candles(&[listing.pair()], interval, period)?;
-        Ok(listing.pick(&series).map(|s| s.bars.clone()).unwrap_or_default())
+        Ok(listing.pick(&series).map(|s| s.bars).unwrap_or_default())
     }
 
     /// Finished candles of one minute, from `series`.
@@ -310,7 +359,7 @@ impl Shared {
             // Two weeks always include two trading days, even around holidays.
             let series = self.rest.candles(&pairs, "1d", &Period::Range("2w"))?;
             quotes.extend(part.iter().filter_map(|listing| {
-                let bars = &listing.pick(&series)?.bars;
+                let bars = listing.pick(&series)?.bars;
                 let last = bars.last()?;
                 let previous_close = bars.len().checked_sub(2).map_or(last.open, |i| bars[i].close);
                 Some(Quote { symbol: listing.stock.symbol.clone(), price: last.close, previous_close })
@@ -424,7 +473,22 @@ impl Sparcero {
         if query.chars().count() < 2 {
             return Ok(Vec::new());
         }
-        Ok(self.shared.search(&query)?.into_iter().map(|l| l.stock).collect())
+        let mut stocks = known_matches(&query);
+        match self.shared.search(&query) {
+            Ok(found) => {
+                for Listing { stock, .. } in found {
+                    if stocks.iter().all(|s| s.symbol != stock.symbol) {
+                        stocks.push(stock);
+                    }
+                }
+            }
+            Err(error) if stocks.is_empty() => return Err(error),
+            Err(_) => {}
+        }
+        // Keeps large companies before others that match equally well.
+        stocks.sort_by_key(|stock| quality(&query, stock));
+        stocks.truncate(LIMIT);
+        Ok(stocks)
     }
 
     pub fn describe(&self, symbols: &[String]) -> Vec<Stock> {

@@ -47,6 +47,7 @@ The search then finds stocks on Xetra, London, Paris, Amsterdam, Milan, Madrid, 
 - Prices are not adjusted for stock splits.
 - Charts use the opening hours and local time of each exchange. Short trading days are known for Xetra, London and Euronext only.
 - London quotes most prices in pence, shown as `1,890.00p`. Positions are added up per currency.
+- A search by name lists at most 100 instruments, so for companies with many bonds the shares can be missing. The app knows about 130 large companies itself. For others, search for the ticker.
 
 ## Run it from source
 
