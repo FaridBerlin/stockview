@@ -166,6 +166,16 @@ fn daily(market: Market, bars: &[Bar]) -> Vec<Bar> {
     bars.iter().map(|b| Bar { time: open(b.time), ..*b }).collect()
 }
 
+/// "siemens ag" as "siemens", because names are written in many ways.
+pub fn without_legal_form(query: &str) -> &str {
+    const FORMS: [&str; 14] =
+        ["ag", "se", "plc", "nv", "n.v.", "sa", "s.a.", "spa", "s.p.a.", "ab", "a/s", "asa", "oyj", "kgaa"];
+    match query.rsplit_once(' ') {
+        Some((name, form)) if FORMS.contains(&form) => name.trim_end(),
+        _ => query,
+    }
+}
+
 /// Large companies that match a search.
 fn known_matches(query: &str) -> Vec<Stock> {
     KNOWN
@@ -200,6 +210,10 @@ impl Shared {
             let Some(ticker) = entry.ticker.as_deref().filter(|t| !t.is_empty()) else { continue };
             let mic = entry.operating_mic.as_deref();
             let Some(exchange) = EXCHANGES.iter().find(|e| Some(e.mic) == mic) else { continue };
+            // London's second listings of foreign shares, such as 0HKP, which hardly trade.
+            if exchange.market == Market::London && ticker.starts_with('0') {
+                continue;
+            }
             let currency = entry.currency.as_deref().filter(|c| !c.is_empty()).map(rest::currency);
             let symbol = exchanges::symbol(ticker, exchange);
             let name = known(&symbol).map(|(_, name)| name).or(entry.name.as_deref()).or(instrument.name());
@@ -468,7 +482,7 @@ impl Sparcero {
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError> {
-        let query = query.trim().to_lowercase();
+        let query = without_legal_form(&query.trim().to_lowercase()).to_owned();
         // One letter matches far too much to be worth asking.
         if query.chars().count() < 2 {
             return Ok(Vec::new());

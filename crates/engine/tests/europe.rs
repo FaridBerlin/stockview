@@ -46,7 +46,11 @@ fn instrument(isin: &str) -> Value {
         ),
         BP => (
             "BP PLC",
-            json!([ticker("XETR", "BPE5", "EUR", "BP PLC"), ticker("XLON", "BP/", "GBX", "BP PLC")]),
+            json!([
+                ticker("XETR", "BPE5", "EUR", "BP PLC"),
+                ticker("XLON", "0HKP", "USD", "BP PLC"),
+                ticker("XLON", "BP/", "GBX", "BP PLC")
+            ]),
         ),
         // A bond without a ticker.
         _ => ("SIEMENS FINANCIERINGSMAT", json!([])),
@@ -104,7 +108,7 @@ fn answer(path: &str, later: bool) -> (u16, Value) {
         "/names/ticker/SIE" | "/names/ticker/1SIE" => ticker(&[SIEMENS]),
         "/names/ticker/EOAN" => ticker(&[EON]),
         "/names/ticker/SSE" => ticker(&[SSE]),
-        "/names/ticker/BP/" => ticker(&[BP]),
+        "/names/ticker/BP/" | "/names/ticker/0HKP" => ticker(&[BP]),
         "/names/search" if query.contains("name=siemens") => {
             json!({ "results": [
                 { "isin": BOND, "security_type": "EURO MTN", "security_type2": "Corp" },
@@ -195,6 +199,10 @@ fn finds_european_stocks_by_name_and_symbol() {
     let symbols = |q| feed.search(q).unwrap().into_iter().map(|s| s.symbol).collect::<Vec<_>>();
     // Listed on the exchange of the company's country only, and without the bond.
     assert_eq!(symbols("Siemens"), ["SIE.DE", "ENR.DE", "SHL.DE"]);
+    for name in ["siemens ag", "Deutsche Bank AG", "E.ON SE", "sse plc"] {
+        assert!(["SIE.DE", "DBK.DE", "EOAN.DE", "SSE.L"].contains(&symbols(name)[0].as_str()), "{name}");
+    }
+    assert_eq!(symbols("0HKP.L"), [""; 0]);
     assert_eq!(symbols("sie")[0], "SIE.DE");
     assert_eq!(symbols("1SIE.MI"), ["1SIE.MI"]);
     assert_eq!(symbols("SIE.DE"), ["SIE.DE"]);

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::{
     Bar, Changes, Feed, FeedError, FeedInfo, Market, Quote, Sparcero, Stock, Timeframe,
     search::{LIMIT, quality},
+    sparcero::without_legal_form,
 };
 
 pub struct WithEurope {
@@ -57,7 +58,9 @@ impl Feed for WithEurope {
         }
         let query = query.trim().to_lowercase();
         // Keeps the order within each side.
-        found.sort_by_key(|stock| quality(&query, stock));
+        let short = without_legal_form(&query);
+        found
+            .sort_by_key(|stock| quality(&query, stock).or_else(|| quality(short, stock)).unwrap_or(u8::MAX));
         found.truncate(LIMIT);
         Ok(found)
     }
