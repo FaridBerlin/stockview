@@ -413,7 +413,8 @@ fn pivot_points(market: Market, bars: &[Bar]) -> Plan {
                     let worthwhile = (target - close) * side.sign() >= (close - stop) * side.sign();
                     if worthwhile && turns_at(bars, i, side, |_| Some(level)) {
                         let turned = if side == Side::Buy { "back above" } else { "back below" };
-                        reasons.insert(i, format!("{turned} {}", NAMES[n]));
+                        let name = if n == 2 { "the pivot" } else { NAMES[n] };
+                        reasons.insert(i, format!("{turned} {name}"));
                         entries.push(Entry { bar: i, side, stop, target: Some(target) });
                     }
                 }
@@ -633,7 +634,8 @@ fn support_resistance(bars: &[Bar]) -> Plan {
     let (support, resistance) = bars.last().map_or((None, None), |b| nearest(&levels, b.close));
     let current =
         |level: Option<Repeated>| level.map_or(Vec::new(), |(p, first)| level_line(bars, first, last, p));
-    let same = |a: f64| [support, resistance].iter().flatten().any(|b| (a - b.0).abs() < 0.005);
+    let is = |now: Option<Repeated>, price: f64| now.is_some_and(|l| (l.0 - price).abs() < 0.005);
+    let same = |price| is(support, price) || is(resistance, price);
     let parts: Vec<i64> = found.iter().map(|(e, _)| bars[e.bar].time).collect();
     let traded =
         found.iter().map(
@@ -652,7 +654,13 @@ fn support_resistance(bars: &[Bar]) -> Plan {
         .iter()
         .map(|(e, (level, _))| {
             let kind = if e.side == Side::Buy { "support" } else { "resistance" };
-            (e.bar, format!("{kind} at {level:.2} held"))
+            // The price has crossed the level since, so the chart names it the other way round.
+            let now = match e.side {
+                Side::Buy if is(resistance, *level) => ", now resistance",
+                Side::Short if is(support, *level) => ", now support",
+                _ => "",
+            };
+            (e.bar, format!("{kind} at {level:.2} held{now}"))
         })
         .collect();
     let entries = found.into_iter().map(|(e, _)| e).collect();

@@ -108,7 +108,7 @@ The app remembers the charts, their periods and methods for next time, separatel
 
 Click a method at the left to see its lines, where its rules would have entered, and the stop and target of each setup. A panel explains the rules and sums up the setups on this chart. Click it again to hide it. If the method does not work on the current range, the chart switches to one that does. The checkboxes in the panel hide single lines.
 
-The chart says why a setup was entered and how it ended, with a dot at the exit. The area below or above the entry is red up to the stop and green up to the target. Methods that leave by a rule have no target, so their green area shows the profit instead. If no setup is in view, a note says when the last one was and what the method is waiting for.
+The chart says why a setup was entered and how it ended, with a dot at the exit. The area below or above the entry is red up to the stop and green up to the target. Methods that leave by a rule have no target, so their green area shows the profit instead. `Show on chart` moves to a setup, and zooms in on a short one. The period buttons zoom out again. If no setup is in view, a note says when the last one was and what the method is waiting for.
 
 | Method | Candles | Enters when |
 | --- | --- | --- |

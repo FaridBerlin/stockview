@@ -3,7 +3,7 @@ import {
   type IChartApi, type CustomSeriesWhitespaceData, type ISeriesApi, type Logical, type Time, type UTCTimestamp,
 } from 'lightweight-charts';
 import { CandleView, VolumeView, type BarItem, type CandleOptions } from './candles';
-import { indexToTime, timeToIndex, type XY } from './geometry';
+import { bodyWidth, indexToTime, timeToIndex, type Box, type XY } from './geometry';
 import { NEW_YORK, formatDate, formatDateTime, formatDay, formatMonth, formatTime, formatYear } from './market-time';
 import {
   isIntraday, type Bar, type ChartData, type ChartTail, type LinePoint, type OverlayId, type Point,
@@ -296,6 +296,31 @@ export class StockChart {
       if (shown && Math.abs(shown.from - (first - margin)) < 1 && Math.abs(shown.to - (last + margin)) < 1) return;
       await new Promise((done) => setTimeout(done, 20));
     }
+  }
+
+  /** Where the visible candles are, wicks included. */
+  candleBoxes(): Box[] {
+    const scale = this.api.timeScale();
+    const range = scale.getVisibleLogicalRange();
+    if (!range) return [];
+    const width = bodyWidth(scale.options().barSpacing);
+    const first = Math.max(0, Math.floor(range.from));
+    return this.bars.slice(first, Math.ceil(range.to) + 1).flatMap(({ high, low }, i) => {
+      const x = scale.logicalToCoordinate((first + i) as Logical);
+      const [top, bottom] = [this.priceToY(high), this.priceToY(low)];
+      return x === null || top === null || bottom === null ? [] : [{ x: x - width / 2, y: top, width, height: Math.max(bottom - top, 1) }];
+    });
+  }
+
+  /** Scrolls to a period, and zooms in if it would be too narrow to see. */
+  focus(from: number, to: number): void {
+    const range = this.api.timeScale().getVisibleLogicalRange();
+    if (!range) return;
+    const [first, last] = [this.indexOf(from), this.indexOf(to)];
+    const width = Math.max((last - first) * 5, 40);
+    if (width >= range.to - range.from) return this.reveal(from, to);
+    const middle = (first + last) / 2;
+    this.api.timeScale().setVisibleLogicalRange({ from: middle - width / 2, to: middle + width / 2 });
   }
 
   /** Scrolls to a period, unless it is in view already. */

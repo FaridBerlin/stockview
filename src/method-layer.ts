@@ -1,7 +1,7 @@
 import type { AutoscaleInfo, IPrimitivePaneRenderer, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from 'lightweight-charts';
 import type { StockChart } from './chart';
 import { price } from './format';
-import { besideBox, firstFree, includeNear, partAt, spreadWithin, type Box } from './geometry';
+import { bestPlace, includeNear, partAt, placeColumn, type Box, type XY } from './geometry';
 import type { LinePoint, MethodInfo, MethodLine, Setup } from './types';
 
 type Look = MethodLine['look'];
@@ -31,6 +31,10 @@ export class MethodLayer {
   private detail: Setup | undefined;
   private parts: number[] = [];
   private method: MethodInfo | null = null;
+  /** On which side of the setup its labels were painted last. */
+  private side: 'left' | 'right' | undefined;
+  /** Where the name of each level was painted last. */
+  private places = new Map<string, number>();
   private repaint: () => void = () => {};
 
   constructor(private readonly chart: StockChart, private readonly palette: () => MethodPalette) {
@@ -39,6 +43,10 @@ export class MethodLayer {
 
   /** Shows a method, or nothing without one. */
   show(method: MethodInfo | null, lines: MethodLine[] = [], setups: Setup[] = [], detail?: Setup, parts: number[] = []): void {
+    if (method !== this.method || detail?.time !== this.detail?.time) {
+      this.places.clear();
+      this.side = undefined;
+    }
     this.method = method;
     this.parts = parts;
     const palette = this.palette();
@@ -106,9 +114,10 @@ export class MethodLayer {
     for (const setup of this.setups) {
       if (setup.time >= from && setup.time <= to) this.paintMarker(ctx, setup, palette);
     }
-    const taken = labels?.() ?? [];
+    const candles = [...this.chart.candleBoxes(), ...this.markerBoxes(from, to)];
+    const taken = labels?.(candles) ?? [];
     if (!this.setups.some(inView)) taken.push(this.paintNote(ctx, palette, method, to));
-    this.paintNames(ctx, lines, palette, from, to, taken);
+    this.paintNames(ctx, lines, palette, from, to, candles, taken);
   }
 
   /** The lines, with only one piece each if the method shows one part at a time. */
@@ -159,7 +168,7 @@ export class MethodLayer {
   }
 
   /** Writes the name and price of each level next to its newest visible piece, where there is room. */
-  private paintNames(ctx: CanvasRenderingContext2D, lines: MethodLine[], palette: MethodPalette, from: number, to: number, taken: Box[]): void {
+  private paintNames(ctx: CanvasRenderingContext2D, lines: MethodLine[], palette: MethodPalette, from: number, to: number, candles: Box[], taken: Box[]): void {
     const { width, height } = this.chart.plotSize();
     ctx.save();
     ctx.font = labelFont(11);
@@ -175,22 +184,41 @@ export class MethodLayer {
       const inside = (x: number) => Math.max(0, Math.min(x, width - size.width));
       const [left, right] = [inside(start.x), inside(end.x - size.width)];
       const [above, below] = [start.y - NAME_HEIGHT - 2, start.y + 2];
-      const box = firstFree([[left, above], [left, below], [right, above], [right, below]].map(([x, y]) => ({ x: x!, y: y!, ...size })), taken);
-      if (!box) continue;
-      taken.push(box);
-      paintLabel(ctx, box, text, palette[line.look], palette.surface);
+      const middle = (left + right) / 2;
+      const places = [left, right, middle].flatMap((x, i) => [above, below].map((y, j) => ({ x, y, ...size, penalty: i * 0.4 + j * 0.2 })));
+      const best = bestPlace(places, candles, taken, this.places.get(line.name));
+      if (!best) continue;
+      this.places.set(line.name, best.index);
+      taken.push(places[best.index]!);
+      paintLabel(ctx, places[best.index]!, text, palette[line.look], palette.surface, best.covered > 0);
     }
     ctx.restore();
   }
 
-  /** A triangle below the candle for buying, or above it for going short. */
-  private paintMarker(ctx: CanvasRenderingContext2D, setup: Setup, palette: MethodPalette): void {
+  private markerBoxes(from: number, to: number): Box[] {
+    return this.setups.filter((s) => s.time >= from && s.time <= to).flatMap((setup) => {
+      const at = this.markerTip(setup);
+      if (!at) return [];
+      const height = MARKER * 1.7;
+      return [{ x: at.x - MARKER, y: setup.side === 'buy' ? at.y : at.y - height, width: 2 * MARKER, height }];
+    });
+  }
+
+  /** The point of a setup's triangle, a little away from its candle. */
+  private markerTip(setup: Setup): XY | null {
     const bar = this.chart.barAt(setup.time)?.bar;
     const buy = setup.side === 'buy';
     const at = bar && this.chart.toScreen({ time: setup.time, price: buy ? bar.low : bar.high });
+    return at ? { x: at.x, y: at.y + (buy ? 5 : -5) } : null;
+  }
+
+  /** A triangle below the candle for buying, or above it for going short. */
+  private paintMarker(ctx: CanvasRenderingContext2D, setup: Setup, palette: MethodPalette): void {
+    const buy = setup.side === 'buy';
+    const at = this.markerTip(setup);
     if (!at) return;
     const away = buy ? 1 : -1;
-    const tip = at.y + away * 5;
+    const tip = at.y;
     ctx.beginPath();
     ctx.moveTo(at.x, tip);
     ctx.lineTo(at.x - MARKER, tip + away * MARKER * 1.7);
@@ -207,7 +235,7 @@ export class MethodLayer {
    * Paints a setup's risk and reward, and how it ended. Returns a function that adds the labels on
    * top of everything else and says where they are.
    */
-  private paintSetup(ctx: CanvasRenderingContext2D, setup: Setup, method: MethodInfo, palette: MethodPalette): (() => Box[]) | undefined {
+  private paintSetup(ctx: CanvasRenderingContext2D, setup: Setup, method: MethodInfo, palette: MethodPalette): ((candles: Box[]) => Box[]) | undefined {
     const open = setup.outcome === 'open';
     const end = open ? this.chart.shiftTime(setup.until, OPEN_BARS) : setup.until;
     const start = this.chart.toScreen({ time: setup.time, price: setup.entry });
@@ -249,20 +277,22 @@ export class MethodLayer {
     }
     ctx.restore();
 
-    return () => {
+    return (candles) => {
       ctx.save();
       ctx.font = labelFont(12);
-      const { width: chartWidth, height } = this.chart.plotSize();
-      const positions = spreadWithin(levels.map((l) => l.y), LABEL_HEIGHT + 1, height);
+      const size = this.chart.plotSize();
       const measure = (text: string) => ctx.measureText(text).width + 2 * PADDING;
-      const small = Math.max(...levels.map((l) => measure(l.text))) > chartWidth * 0.45;
+      const small = Math.max(...levels.map((l) => measure(l.text))) > size.width * 0.45;
       // An arrow shows where a price is that is above or below the visible part.
-      const texts = levels.map(({ y, text, short }) => `${y < 0 ? '↑ ' : y > height ? '↓ ' : ''}${small ? short : text}`);
-      const x = besideBox(start.x, start.x + width, Math.max(...texts.map(measure)), chartWidth);
-      const boxes = texts.map((text, i) => ({ x, y: positions[i]! - LABEL_HEIGHT / 2, width: measure(text), height: LABEL_HEIGHT }));
-      levels.forEach(({ color }, i) => paintLabel(ctx, boxes[i]!, texts[i]!, color, palette.surface));
+      const arrow = (y: number) => (y < 0 ? '↑ ' : y > size.height ? '↓ ' : '');
+      const versions = levels.map(({ y, text, short }) => (small || short === text ? [short] : [text, short]).map((t) => arrow(y) + t));
+      const column = placeColumn(
+        levels.map(({ y }, i) => ({ y, widths: versions[i]!.map(measure) })),
+        LABEL_HEIGHT, { left: start.x, right: start.x + width }, candles, size, this.side);
+      this.side = column.side;
+      column.labels.forEach(({ box, version, covered }, i) => paintLabel(ctx, box, versions[i]![version]!, levels[i]!.color, palette.surface, covered > 0));
       ctx.restore();
-      return boxes;
+      return column.labels.map((l) => l.box);
     };
   }
 }
@@ -306,12 +336,21 @@ function setupLevels(setup: Setup, method: MethodInfo, palette: MethodPalette): 
 const labelFont = (size: number) => `600 ${size}px ${getComputedStyle(document.body).fontFamily}`;
 
 /** Text on a solid background, so that lines and candles do not run through it. */
-function paintLabel(ctx: CanvasRenderingContext2D, box: Box, text: string, color: string, surface: string): void {
+function paintLabel(ctx: CanvasRenderingContext2D, box: Box, text: string, color: string, surface: string, covers: boolean): void {
+  // Candles stay visible behind a label that has no free place.
+  ctx.globalAlpha = covers ? 0.5 : 1;
   ctx.textBaseline = 'middle';
   ctx.fillStyle = surface;
   ctx.beginPath();
   ctx.roundRect(box.x, box.y, box.width, box.height, 3);
   ctx.fill();
+  ctx.globalAlpha = 1;
+  if (covers) {
+    ctx.strokeStyle = surface;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 4;
+    ctx.strokeText(text, box.x + PADDING, box.y + box.height / 2 + 0.5);
+  }
   ctx.fillStyle = color;
   ctx.fillText(text, box.x + PADDING, box.y + box.height / 2 + 0.5);
 }
