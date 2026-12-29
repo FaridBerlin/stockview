@@ -467,7 +467,7 @@ function renderWatchlist(): void {
     refreshers.push(() => {
       const quote = quotes.get(s);
       const percent = quote ? ((quote.price - quote.previousClose) / quote.previousClose) * 100 : 0;
-      setText(last, quote ? quoted(quote.price, currencyOf(s)) : 'No price');
+      setText(last, quote ? quoted(quote.price, currencyOf(s), quote.decimals) : 'No price');
       setText(change, quote ? `${signed(percent)}%` : '', direction(percent));
     });
     const open = el('button', { type: 'button', className: 'row', title: 'Click to show it on the chart in use, or drag it onto a chart',
@@ -500,9 +500,11 @@ async function findStock(query: string, exact: boolean): Promise<StockInfo | und
   return matches.find((m) => m.symbol.toLowerCase() === query.toLowerCase()) ?? (exact ? undefined : matches[0]);
 }
 
+const NOT_COVERED = 'Swiss stocks, such as Nestlé, are not available.';
+
 const notFound = (missing: string[]) => source.id === 'sample'
   ? `No sample stock matches ${missing.join(', ')}. Real stocks need the Alpaca connection.`
-  : `No stock found for ${missing.join(', ')}.${source.europe ? '' : ' Only US stocks are available. For European ones, click Alpaca at the top right.'}`;
+  : `No stock found for ${missing.join(', ')}.${source.europe ? ` ${NOT_COVERED}` : ' Only US stocks are available. For European ones, click Alpaca at the top right.'}`;
 
 /** Adds stocks to the watchlist, and opens the chart if it is a single one. */
 async function addStocks(added: StockInfo[], pane = active): Promise<void> {
@@ -520,11 +522,11 @@ async function addStocks(added: StockInfo[], pane = active): Promise<void> {
 const stockSearch = new StockSearch({
   find: engine.search,
   listed: (s) => watchlist.includes(s),
-  note: () => source.id === 'sample'
+  note: (found) => source.id === 'sample'
     ? el('span', {}, 'These companies are invented. ',
       el('button', { type: 'button', textContent: 'Connect Alpaca', onclick: () => { stockSearch.close(); $('source').click(); } }),
       ' to find real ones, such as Broadcom or Visa. It is free.')
-    : source.europe ? null : el('span', {}, 'These are US stocks. ',
+    : source.europe ? (found ? null : el('span', { textContent: NOT_COVERED })) : el('span', {}, 'These are US stocks. ',
       el('button', { type: 'button', textContent: 'Add European ones', onclick: () => { stockSearch.close(); $('source').click(); } }),
       ', such as Siemens or E.ON. It is free.'),
   pick: (stock) => addStocks([stock]),
@@ -571,7 +573,7 @@ function renderPositions(): void {
     remove.setAttribute('aria-label', `Remove ${p.symbol} position`);
     return el('tr', {},
       el('td', {}, el('strong', { textContent: p.symbol }),
-        el('small', { textContent: `${p.shares.toLocaleString('en-US')} at ${quoted(p.buyPrice, currencyOf(p.symbol))}` })),
+        el('small', { textContent: `${p.shares.toLocaleString('en-US')} at ${quoted(p.buyPrice, currencyOf(p.symbol), quotes.get(p.symbol)?.decimals)}` })),
       ...cells(currencyOf(p.symbol), () => {
         const quote = quotes.get(p.symbol);
         return quote && positionResult(p, quote.price);

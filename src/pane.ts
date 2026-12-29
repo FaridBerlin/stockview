@@ -2,7 +2,7 @@ import { StockChart } from './chart';
 import { el, setText } from './dom';
 import { DrawingTools, type Palette } from './drawing-tools';
 import { engine } from './engine';
-import { compact, describe, direction, price, quoted, signed } from './format';
+import { compact, describe, direction, quoted, signed } from './format';
 import type { MethodPalette } from './method-layer';
 import { Methods } from './methods';
 import { CANDLE_NAMES, candlesFor, rangeFor, shownCandles } from './ranges';
@@ -162,7 +162,7 @@ export class Pane {
     this.methods.prepare(method);
     this.methods.renderPanel();
     this.drawings.load([]);
-    this.chart.setData({ id: 0, zone: this.chart.zone, shown_from: null, bars: [], finer: null, sma20: [], sma50: [], vwap: [] }, this.timeframe);
+    this.chart.setData({ id: 0, zone: this.chart.zone, decimals: this.chart.decimals, shown_from: null, bars: [], finer: null, sma20: [], sma50: [], vwap: [] }, this.timeframe);
     this.readout.replaceChildren();
     this.showMessage('');
     this.renderTitle();
@@ -317,7 +317,7 @@ export class Pane {
   private renderPrice(): void {
     const quote = this.app.quote(this.target);
     const change = quote ? quote.price - quote.previousClose : 0;
-    setText(this.last, quote ? quoted(quote.price, this.app.currency(this.target)) : '');
+    setText(this.last, quote ? quoted(quote.price, this.app.currency(this.target), quote.decimals) : '');
     setText(this.today, quote ? `${signed((change / quote.previousClose) * 100)}%` : '', direction(change));
     this.today.title = 'Change since the previous close';
   }
@@ -332,11 +332,11 @@ export class Pane {
     const item = (label: string, value: string) => el('span', {}, `${label} `, el('b', { textContent: value }));
     this.readout.replaceChildren(
       el('span', { textContent: this.chart.formatBarTime(bar.time) }),
-      item('Open', price.format(bar.open)),
-      item('High', price.format(bar.high)),
-      item('Low', price.format(bar.low)),
-      item('Close', price.format(bar.close)),
-      el('span', { className: direction(change), textContent: `${signed(change)} (${signed(percent)}%)` }),
+      item('Open', this.chart.formatPrice(bar.open)),
+      item('High', this.chart.formatPrice(bar.high)),
+      item('Low', this.chart.formatPrice(bar.low)),
+      item('Close', this.chart.formatPrice(bar.close)),
+      el('span', { className: direction(change), textContent: `${signed(change, this.chart.decimals)} (${signed(percent)}%)` }),
       item('Volume', compact.format(bar.volume)),
     );
   }

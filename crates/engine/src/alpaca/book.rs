@@ -54,6 +54,7 @@ impl Book {
             symbol: symbol.to_owned(),
             price: e.price,
             previous_close: e.previous_close,
+            decimals: 2,
         })
     }
 

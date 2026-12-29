@@ -260,12 +260,12 @@ fn live_updates_continue_a_chart_without_counting_twice() {
         Chart::new(market, Timeframe::OneMinute, &feed.history("SIE.DE", Timeframe::OneMinute).unwrap());
     feed.watch(&["SIE.DE".into()]);
     let quote = feed.quotes(&["SIE.DE".into()]).unwrap().remove(0);
-    assert_eq!((quote.price, quote.previous_close), (110.0, 100.0));
+    assert_eq!((quote.price, quote.previous_close), (106.0, 100.0));
 
     later.store(true, Ordering::Relaxed);
     let until = Instant::now() + Duration::from_secs(5);
     let mut price = 0.0;
-    while price != 111.0 || chart.bars().last().unwrap().close != 107.0 {
+    while price != 107.0 || chart.bars().last().unwrap().close != 107.0 {
         assert!(Instant::now() < until, "no update arrived");
         let changes = feed.poll();
         for (symbol, trade) in &changes.trades {
@@ -291,7 +291,7 @@ fn live_updates_continue_a_chart_without_counting_twice() {
 fn shows_london_prices_in_pence() {
     let (feed, _) = europe();
     let quote = feed.quotes(&["SSE.L".into()]).unwrap().remove(0);
-    assert_eq!((quote.price, quote.previous_close), (11_000.0, 10_000.0));
+    assert_eq!((quote.price, quote.previous_close), (10_600.0, 10_000.0));
     let bars = feed.history("SSE.L", Timeframe::FiveMinutes).unwrap();
     assert_eq!(bars.last().unwrap().close, 10_600.0);
     assert_eq!(bars.last().unwrap().volume, 100.0);

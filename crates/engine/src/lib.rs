@@ -4,6 +4,7 @@
 
 mod alpaca;
 mod chart;
+mod decimals;
 mod europe;
 mod feed;
 mod levels;
@@ -18,6 +19,7 @@ mod types;
 
 pub use alpaca::{Alpaca, Credentials, Options as AlpacaOptions};
 pub use chart::{Chart, ChartTail, LinePoint, refine};
+pub use decimals::decimals;
 pub use europe::WithEurope;
 pub use feed::{Changes, Feed, FeedError, FeedInfo};
 pub use levels::{Level, LevelKind, TrendLine, find_levels, find_trend_lines};

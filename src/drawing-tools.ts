@@ -366,13 +366,13 @@ export class DrawingTools {
     if (original.kind === 'level') {
       // Moving a found level makes it the user's own.
       const { note: _note, found: _found, ...level } = original;
-      next = { ...level, price: round(original.price + dPrice) };
+      next = { ...level, price: this.chart.round(original.price + dPrice) };
     } else if (original.kind === 'text') {
       next = {
         ...original,
         at: {
           time: this.chart.shiftTime(original.at.time, this.chart.barsBetween(from.x, at.x)),
-          price: round(original.at.price + dPrice),
+          price: this.chart.round(original.at.price + dPrice),
         },
       };
     } else if (part !== 'body') {
@@ -381,7 +381,7 @@ export class DrawingTools {
       const bars = this.chart.barsBetween(from.x, at.x);
       const move = (p: Point): Point => ({
         time: this.chart.shiftTime(p.time, bars),
-        price: round(p.price + dPrice),
+        price: this.chart.round(p.price + dPrice),
       });
       next = { ...own(original), a: move(original.a), b: move(original.b) };
     }
@@ -410,7 +410,7 @@ export class DrawingTools {
     const palette = this.palette();
     return this.drawings.flatMap((d) => d.kind !== 'level' ? [] : [{
       coordinate: () => this.chart.priceToY(d.price) ?? -100,
-      text: () => d.price.toFixed(2),
+      text: () => d.price.toFixed(this.chart.decimals),
       textColor: () => palette.surface,
       backColor: () => palette[d.color ?? 'black'],
     }]);
@@ -485,4 +485,3 @@ export class DrawingTools {
 /** Changing a trend line that the app found makes it the user's own. */
 const own = (d: Extract<Drawing, { a: Point }>) => (d.kind === 'trend' ? { ...d, found: false } : d);
 
-const round = (n: number) => Math.round(n * 100) / 100;

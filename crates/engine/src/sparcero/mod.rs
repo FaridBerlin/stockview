@@ -20,7 +20,7 @@ use known::{KNOWN, known};
 use rest::{Instrument, MOST_ISINS, MOST_PAIRS, Period, Rest, Series};
 
 use crate::{
-    Bar, Changes, FeedError, Market, Quote, Stock, Timeframe, Trade,
+    Bar, Changes, FeedError, Market, Quote, Stock, Timeframe, Trade, decimals,
     search::{LIMIT, quality},
 };
 
@@ -321,16 +321,48 @@ impl Shared {
         regular_hours(listing.exchange.market, series.bars[..finished].iter().copied(), 60)
     }
 
+    /// Today's candles of one minute, if they were loaded a moment ago.
+    fn known_minutes(&self, listing: &Listing) -> Option<Vec<Bar>> {
+        let market = listing.exchange.market;
+        let today = market.date_of((self.clock)());
+        let known = lock(&self.today);
+        let minutes = known.get(&listing.stock.symbol)?;
+        let current = minutes.loaded.elapsed() < FRESH
+            && minutes.bars.last().is_none_or(|b| market.date_of(b.time) == today);
+        current.then(|| minutes.bars.clone())
+    }
+
+    /// Loads today's candles of one minute for many stocks, by symbol.
+    fn load_minutes(&self, listings: &[Listing]) -> Result<HashMap<String, Vec<Bar>>, FeedError> {
+        let since = Period::Since(day((self.clock)()));
+        let mut found = HashMap::new();
+        for part in listings.chunks(MOST_PAIRS) {
+            let pairs: Vec<_> = part.iter().map(Listing::pair).collect();
+            let series = self.rest.candles(&pairs, "1m", &since)?;
+            found.extend(part.iter().map(|l| (l.stock.symbol.clone(), Self::minutes(l, &series))));
+        }
+        Ok(found)
+    }
+
+    fn quotes(&self, symbols: &[String]) -> Result<Vec<Quote>, FeedError> {
+        let listings = self.known(symbols)?;
+        let mut minutes = HashMap::new();
+        let mut missing = Vec::new();
+        for listing in &listings {
+            match self.known_minutes(listing) {
+                Some(known) => drop(minutes.insert(listing.stock.symbol.clone(), known)),
+                None => missing.push(listing.clone()),
+            }
+        }
+        minutes.extend(self.load_minutes(&missing)?);
+        self.load_quotes(&listings, &minutes)
+    }
+
     /// Today's candles of one minute, as far as all open charts know them.
     fn today(&self, listing: &Listing) -> Result<Vec<Bar>, FeedError> {
         let symbol = &listing.stock.symbol;
-        let today = listing.exchange.market.date_of((self.clock)());
-        let current = |m: &&Minutes| {
-            m.loaded.elapsed() < FRESH
-                && m.bars.last().is_none_or(|b| listing.exchange.market.date_of(b.time) == today)
-        };
-        if let Some(known) = lock(&self.today).get(symbol).filter(current) {
-            return Ok(known.bars.clone());
+        if let Some(known) = self.known_minutes(listing) {
+            return Ok(known);
         }
         let since = Period::Since(day((self.clock)()));
         let bars = Self::minutes(listing, &self.rest.candles(&[listing.pair()], "1m", &since)?);
@@ -366,17 +398,33 @@ impl Shared {
     }
 
     /// The last price and the close of the trading day before.
-    fn load_quotes(&self, listings: &[Listing]) -> Result<Vec<Quote>, FeedError> {
+    ///
+    /// The last price is the one that charts show, from today's `minutes`. The candle of the day would
+    /// be up to a minute ahead of them.
+    fn load_quotes(
+        &self,
+        listings: &[Listing],
+        minutes: &HashMap<String, Vec<Bar>>,
+    ) -> Result<Vec<Quote>, FeedError> {
         let mut quotes = Vec::new();
         for part in listings.chunks(MOST_PAIRS) {
             let pairs: Vec<_> = part.iter().map(Listing::pair).collect();
             // Two weeks always include two trading days, even around holidays.
             let series = self.rest.candles(&pairs, "1d", &Period::Range("2w"))?;
             quotes.extend(part.iter().filter_map(|listing| {
-                let bars = listing.pick(&series)?.bars;
-                let last = bars.last()?;
-                let previous_close = bars.len().checked_sub(2).map_or(last.open, |i| bars[i].close);
-                Some(Quote { symbol: listing.stock.symbol.clone(), price: last.close, previous_close })
+                let symbol = listing.stock.symbol.clone();
+                let market = listing.exchange.market;
+                let mut days = daily(market, &listing.pick(&series)?.bars);
+                let decimals = decimals(market, &days);
+                let newest = minutes.get(&symbol).and_then(|m| Some((m.first()?, m.last()?)));
+                if let Some((first, last)) = newest {
+                    let date = market.date_of(last.time);
+                    days.retain(|day| market.date_of(day.time) < date);
+                    days.push(Bar { open: first.open, ..*last });
+                }
+                let last = days.last()?;
+                let previous_close = days.len().checked_sub(2).map_or(last.open, |i| days[i].close);
+                Some(Quote { symbol, price: last.close, previous_close, decimals })
             }));
         }
         Ok(quotes)
@@ -413,16 +461,15 @@ impl Shared {
         let watched = lock(&self.watched).clone();
         let mut listings = self.known(&watched)?;
         listings.retain(|l| self.is_trading(l.exchange.market));
-        for quote in self.load_quotes(&listings)? {
-            let _ = send.send(Event::Quote(quote));
-        }
-        let since = Period::Since(day((self.clock)()));
-        for part in listings.chunks(MOST_PAIRS) {
-            let pairs: Vec<_> = part.iter().map(Listing::pair).collect();
-            let series = self.rest.candles(&pairs, "1m", &since)?;
-            for listing in part {
-                self.add_minutes(listing, Self::minutes(listing, &series), send);
+        let mut minutes = self.load_minutes(&listings)?;
+        let quotes = self.load_quotes(&listings, &minutes);
+        for listing in &listings {
+            if let Some(bars) = minutes.remove(&listing.stock.symbol) {
+                self.add_minutes(listing, bars, send);
             }
+        }
+        for quote in quotes? {
+            let _ = send.send(Event::Quote(quote));
         }
         Ok(())
     }
@@ -514,7 +561,7 @@ impl Sparcero {
     }
 
     pub fn quotes(&self, symbols: &[String]) -> Result<Vec<Quote>, FeedError> {
-        self.shared.load_quotes(&self.shared.known(symbols)?)
+        self.shared.quotes(symbols)
     }
 
     pub fn watch(&self, symbols: Vec<String>) {

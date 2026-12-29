@@ -81,7 +81,7 @@ const onCharts: Argument = { ...onChart, choices: [...PLACES, 'all'], descriptio
 
 const REPLACED = 'Another chart was opened meanwhile. Try again.';
 
-const cents = (n: number) => Math.round(n * 100) / 100;
+const twoDecimals = (n: number) => Math.round(n * 100) / 100;
 
 export function createCommands(app: Controls): Record<string, Command> {
   const find = (place: unknown): Pane => {
@@ -144,7 +144,7 @@ export function createCommands(app: Controls): Record<string, Command> {
   };
 
   const point = ({ chart }: Pane, time: unknown, price: unknown): Point =>
-    ({ time: chart.nearestTime(parseMarketTime(String(time), chart.zone).time), price: cents(positive(price)) });
+    ({ time: chart.nearestTime(parseMarketTime(String(time), chart.zone).time), price: chart.round(positive(price)) });
 
   const positive = (price: unknown): number => {
     if (!(Number(price) > 0)) throw new Error('A price must be above zero.');
@@ -206,13 +206,13 @@ export function createCommands(app: Controls): Record<string, Command> {
       leave: info.exit,
       newest_setup: newest
         ? {
-          side: newest.side, time: formatMarketTime(newest.time, pane.chart.zone), entry: cents(newest.entry), stop: cents(newest.stop),
-          target: newest.target === null ? null : cents(newest.target), reason: newest.reason, exit: cents(newest.exit), outcome: newest.outcome,
-          until: formatMarketTime(newest.until, pane.chart.zone), result_in_risks: cents(newest.result),
+          side: newest.side, time: formatMarketTime(newest.time, pane.chart.zone), entry: pane.chart.round(newest.entry), stop: pane.chart.round(newest.stop),
+          target: newest.target === null ? null : pane.chart.round(newest.target), reason: newest.reason, exit: pane.chart.round(newest.exit), outcome: newest.outcome,
+          until: formatMarketTime(newest.until, pane.chart.zone), result_in_risks: twoDecimals(newest.result),
         } : null,
       closed_setups: result.summary.closed,
       closed_with_profit: result.summary.won,
-      average_result_in_risks: cents(result.summary.average),
+      average_result_in_risks: twoDecimals(result.summary.average),
     };
   };
 
@@ -259,9 +259,9 @@ export function createCommands(app: Controls): Record<string, Command> {
         return {
           symbol: pane.symbol,
           from: formatMarketTime(m.firstTime, pane.chart.zone), to: formatMarketTime(m.lastTime, pane.chart.zone), candles: m.bars,
-          open: cents(m.open), close: cents(m.close), change: cents(m.change), change_percent: cents(m.changePercent),
-          high: cents(m.high), high_time: formatMarketTime(m.highTime, pane.chart.zone), low: cents(m.low), low_time: formatMarketTime(m.lowTime, pane.chart.zone),
-          range_percent: cents(m.rangePercent), average_volume: Math.round(m.averageVolume),
+          open: pane.chart.round(m.open), close: pane.chart.round(m.close), change: pane.chart.round(m.change), change_percent: twoDecimals(m.changePercent),
+          high: pane.chart.round(m.high), high_time: formatMarketTime(m.highTime, pane.chart.zone), low: pane.chart.round(m.low), low_time: formatMarketTime(m.lowTime, pane.chart.zone),
+          range_percent: twoDecimals(m.rangePercent), average_volume: Math.round(m.averageVolume),
         };
       },
     },
@@ -271,7 +271,7 @@ export function createCommands(app: Controls): Record<string, Command> {
       run: async (values, pane) => {
         const m = await measure(pane, values);
         const level = (kind: 'High' | 'Low', price: number, time: number): Drawing => ({
-          id: crypto.randomUUID(), kind: 'level', price: cents(price),
+          id: crypto.randomUUID(), kind: 'level', price: pane.chart.round(price),
           color: kind === 'High' ? 'red' : 'green', note: `${kind}, ${pane.chart.formatBarTime(time)}`,
         });
         const added = [level('High', m.high, m.highTime), level('Low', m.low, m.lowTime)];
@@ -316,7 +316,7 @@ export function createCommands(app: Controls): Record<string, Command> {
         note: { type: 'string', description: 'Short text above the line', optional: true },
       },
       run: (v, pane) => add(pane, {
-        ...base(v), kind: 'level', price: cents(positive(v.price)), ...(v.note === undefined ? {} : { note: String(v.note).slice(0, 80) }),
+        ...base(v), kind: 'level', price: pane.chart.round(positive(v.price)), ...(v.note === undefined ? {} : { note: String(v.note).slice(0, 80) }),
       }),
     },
     draw_line: {

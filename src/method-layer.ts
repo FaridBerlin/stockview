@@ -1,6 +1,5 @@
 import type { AutoscaleInfo, IPrimitivePaneRenderer, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from 'lightweight-charts';
 import type { StockChart } from './chart';
-import { price } from './format';
 import { bestPlace, includeNear, partAt, placeColumn, type Box, type XY } from './geometry';
 import type { LinePoint, MethodInfo, MethodLine, Setup } from './types';
 
@@ -179,7 +178,7 @@ export class MethodLayer {
       const start = this.chart.toScreen({ time: Math.max(piece[0]!.time, from), price: value });
       const end = this.chart.toScreen({ time: Math.min(piece.at(-1)!.time, to), price: value });
       if (!start || !end || start.y < 0 || start.y > height) continue;
-      const text = `${line.name}  ${price.format(value)}`;
+      const text = `${line.name}  ${this.chart.formatPrice(value)}`;
       const size = { width: ctx.measureText(text).width + 2 * PADDING, height: NAME_HEIGHT };
       const inside = (x: number) => Math.max(0, Math.min(x, width - size.width));
       const [left, right] = [inside(start.x), inside(end.x - size.width)];
@@ -244,7 +243,7 @@ export class MethodLayer {
     if (!start || !exit || !right) return undefined;
     const width = Math.max(right.x - start.x, 24);
     const won = setup.result > 0;
-    const levels = setupLevels(setup, method, palette)
+    const levels = setupLevels(setup, method, palette, (value) => this.chart.formatPrice(value))
       .map((level) => ({ ...level, y: this.chart.priceToY(level.price) ?? start.y }))
       .sort((a, b) => a.y - b.y);
 
@@ -308,17 +307,17 @@ interface SetupLevel {
 }
 
 /** The prices that matter for a setup, and what happened at them. */
-function setupLevels(setup: Setup, method: MethodInfo, palette: MethodPalette): SetupLevel[] {
+function setupLevels(setup: Setup, method: MethodInfo, palette: MethodPalette, format: (price: number) => string): SetupLevel[] {
   const { entry, stop, target, exit, outcome, reason } = setup;
   const at = (value: number, color: string, text: string, { more = '', line = true } = {}): SetupLevel => {
-    const short = `${text} ${price.format(value)}`;
+    const short = `${text} ${format(value)}`;
     return { price: value, color, text: short + more, short, line };
   };
   const levels = [
     at(entry, palette.ink, 'Entry', { more: reason && `, ${reason}` }),
     outcome === 'stop' && exit !== stop
       // The price jumped past the stop.
-      ? { ...at(stop, palette.bad, 'Stopped out'), text: `Stopped out at ${price.format(exit)}`, short: `Stopped out ${price.format(exit)}` }
+      ? { ...at(stop, palette.bad, 'Stopped out'), text: `Stopped out at ${format(exit)}`, short: `Stopped out ${format(exit)}` }
       : at(stop, palette.bad, outcome === 'stop' ? 'Stopped out' : 'Stop'),
   ];
   if (target !== null) levels.push(at(target, palette.good, outcome === 'target' ? 'Target reached' : 'Target'));
@@ -328,7 +327,7 @@ function setupLevels(setup: Setup, method: MethodInfo, palette: MethodPalette): 
   if (outcome === 'open' && method.leave) {
     const known = setup.leaveAt !== null;
     const level = at(setup.leaveAt ?? exit, palette.cloud, method.leave, { line: known });
-    levels.push(known ? { ...level, short: `Sell at ${price.format(setup.leaveAt!)}` } : { ...level, text: method.leave, short: 'Sell by rule' });
+    levels.push(known ? { ...level, short: `Sell at ${format(setup.leaveAt!)}` } : { ...level, text: method.leave, short: 'Sell by rule' });
   }
   return levels;
 }

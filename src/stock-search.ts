@@ -21,7 +21,7 @@ export class StockSearch {
     /** Whether a stock is on the watchlist already. */
     listed(symbol: string): boolean;
     /** Something to say below the matches. */
-    note(): Node | null;
+    note(found: boolean): Node | null;
     pick(stock: StockInfo): Promise<void>;
     /** The user pressed the mouse on a match, perhaps to drag it. */
     drag(stock: StockInfo, e: PointerEvent): void;
@@ -93,7 +93,7 @@ export class StockSearch {
       row.addEventListener('click', () => void this.pick(stock));
       return row;
     }));
-    const note = this.on.note();
+    const note = this.on.note(this.matches.length > 0);
     $('stock-matches-note').replaceChildren(
       ...(this.matches.length ? [] : [`Nothing found for “${this.shown}”. `]), ...(note ? [note] : []));
     this.popup.hidden = false;

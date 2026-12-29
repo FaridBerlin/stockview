@@ -3,6 +3,7 @@ import {
   type IChartApi, type CustomSeriesWhitespaceData, type ISeriesApi, type Logical, type Time, type UTCTimestamp,
 } from 'lightweight-charts';
 import { CandleView, VolumeView, type BarItem, type CandleOptions } from './candles';
+import { fixed } from './format';
 import { bodyWidth, indexToTime, timeToIndex, type Box, type XY } from './geometry';
 import { NEW_YORK, formatDate, formatDateTime, formatDay, formatMonth, formatTime, formatYear } from './market-time';
 import {
@@ -31,6 +32,8 @@ export class StockChart {
   private lower: ISeriesApi<'Line'>[] = [];
   /** The time zone that all times are shown in. */
   zone = NEW_YORK;
+  /** How many decimals prices are shown with. */
+  decimals = 2;
   private bars: Bar[] = [];
   private times: number[] = [];
   private timeframe: Timeframe = '1D';
@@ -106,10 +109,13 @@ export class StockChart {
     this.volume.applyOptions({ color: cssColor('--volume') });
   }
 
-  setData({ zone, bars, finer, sma20, sma50, vwap, shown_from: from }: ChartData, timeframe: Timeframe): void {
+  setData({ zone, decimals, bars, finer, sma20, sma50, vwap, shown_from: from }: ChartData, timeframe: Timeframe): void {
     // Their times belong to the chart before.
     this.showLower([]);
     this.zone = zone;
+    this.decimals = decimals;
+    // The axis follows the candles.
+    this.candles.applyOptions({ priceFormat: { type: 'price', precision: decimals, minMove: 10 ** -decimals } });
     this.bars = finer?.bars ?? bars;
     this.times = this.bars.map((b) => b.time);
     this.timeframe = finer?.timeframe ?? timeframe;
@@ -255,7 +261,16 @@ export class StockChart {
     const index = this.api.timeScale().coordinateToLogical(at.x);
     const price = this.candles.coordinateToPrice(at.y);
     if (index === null || price === null) return null;
-    return { time: indexToTime(this.times, index), price: Math.round(price * 100) / 100 };
+    return { time: indexToTime(this.times, index), price: this.round(price) };
+  }
+
+  /** A price as exact as the chart shows it. */
+  round(price: number): number {
+    return Number(price.toFixed(this.decimals));
+  }
+
+  formatPrice(price: number): string {
+    return fixed(price, this.decimals);
   }
 
   priceToY(price: number): number | null {

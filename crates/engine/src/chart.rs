@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::{Bar, Market, Timeframe, Trade};
+use crate::{Bar, Market, Timeframe, Trade, decimals};
 
 const SHORT: usize = 20;
 const LONG: usize = 50;
@@ -88,6 +88,11 @@ impl Chart {
 
     pub fn timeframe(&self) -> Timeframe {
         self.timeframe
+    }
+
+    /// How many decimals its prices need.
+    pub fn decimals(&self) -> u8 {
+        decimals(self.market, &self.bars)
     }
 
     pub fn bars(&self) -> &[Bar] {
