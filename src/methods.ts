@@ -58,10 +58,14 @@ export class Methods {
   private result: MethodResult | null = null;
   /** The setup shown in detail, by its time. Null follows the newest one. */
   private chosen: number | null = null;
+  /** Whether the user opened the explanation. It starts closed for every method, so the chart stays clear. */
+  private explained = false;
   private readonly layer: MethodLayer;
 
   constructor(
     private readonly chart: StockChart,
+    /** The method's name above the chart. It opens and closes the panel. */
+    private readonly name: HTMLButtonElement,
     private readonly panel: HTMLElement,
     palette: () => MethodPalette,
     private readonly on: {
@@ -74,8 +78,6 @@ export class Methods {
       /** A method does not work on the chart that was opened. */
       turnedOff(method: MethodInfo): void;
       change(): void;
-      /** The user closed the panel. */
-      close(): void;
       /** Lines the user switched off, as method and name. They stay off on every chart. */
       hidden: Set<string>;
       hiddenChanged(): void;
@@ -83,6 +85,14 @@ export class Methods {
     },
   ) {
     this.layer = new MethodLayer(chart, palette);
+    name.addEventListener('click', () => this.explain(!this.explained));
+    for (const part of [name, panel]) {
+      part.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !this.explained) return;
+        e.stopPropagation();
+        this.explain(false);
+      });
+    }
     window.setInterval(() => void this.refresh(), REFRESH_INTERVAL);
   }
 
@@ -94,6 +104,7 @@ export class Methods {
   async show(method: MethodInfo | null): Promise<void> {
     if (method === this.current) return this.refresh();
     this.current = method;
+    this.explained = false;
     await this.on.fitChart();
   }
 
@@ -101,6 +112,7 @@ export class Methods {
   prepare(method: MethodInfo | null): void {
     this.current = method;
     this.result = null;
+    this.explained = false;
   }
 
   /** The active method and what it found, or null. */
@@ -135,15 +147,26 @@ export class Methods {
     }
   }
 
+  /** Opens or closes the explanation. */
+  private explain(open: boolean): void {
+    const inside = this.panel.contains(document.activeElement);
+    this.explained = open;
+    this.renderPanel();
+    if (!open && inside) this.name.focus();
+  }
+
   private render(): void {
     this.renderPanel();
     this.on.change();
   }
 
   renderPanel(): void {
-    const { current: method, result, panel } = this;
+    const { current: method, result, panel, name } = this;
     const { hidden } = this.on;
-    panel.hidden = !method;
+    name.hidden = !method;
+    name.textContent = method?.name ?? '';
+    name.setAttribute('aria-expanded', String(this.explained));
+    panel.hidden = !method || !result || !this.explained;
     if (!method || !result) {
       this.layer.show(null);
       panel.replaceChildren();
@@ -156,10 +179,11 @@ export class Methods {
     const isHidden = (name: string) => hidden.has(`${method.id} ${name}`);
     this.layer.show(method, result.lines.filter((l) => !isHidden(l.name)), setups, setup, result.parts);
 
-    const close = el('button', { type: 'button', className: 'remove', title: 'Hide this method', textContent: '×', onclick: () => this.on.close() });
-    close.setAttribute('aria-label', `Hide ${method.name}`);
+    const close = el('button', { type: 'button', className: 'remove', title: 'Close', textContent: '×', onclick: () => this.explain(false) });
+    close.setAttribute('aria-label', 'Close the explanation');
     const active = document.activeElement;
     const focused = active instanceof HTMLElement && panel.contains(active) ? active.dataset.step : undefined;
+    const scrolled = panel.scrollTop;
     panel.replaceChildren(
       el('header', {},
         el('h2', { textContent: method.name }),
@@ -186,6 +210,7 @@ export class Methods {
         el('p', { textContent: 'The entry rule was not met in the prices shown here.' })),
       this.historySection(method, result),
     );
+    panel.scrollTop = scrolled;
     if (focused) panel.querySelector<HTMLElement>(`[data-step="${CSS.escape(focused)}"]`)?.focus();
   }
 
@@ -199,7 +224,11 @@ export class Methods {
           if (!to) return;
           this.chosen = to === setups.at(-1) ? null : to.time;
           this.renderPanel();
-          if (to === setup) this.chart.focus(to.time, to.until);
+          if (to === setup) {
+            // The panel could cover the setup.
+            this.explain(false);
+            this.chart.focus(to.time, to.until);
+          }
           else this.chart.reveal(to.time, to.until);
         },
       });

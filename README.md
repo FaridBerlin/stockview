@@ -101,13 +101,14 @@ Click `4 charts` at the top to track four stocks at once. The first time, the ne
 - Drag a chart by its title onto another one to swap them. `Esc` cancels.
 - Tick `Same period and method in all` to change all four together. It starts with the period and method of the chart in use.
 - The arrows at the top right of a chart show it alone. `4 charts` brings the others back.
-- On a large screen each chart has the full method panel. Smaller charts show only the newest setup, with entry, stop and target.
 
 The app remembers the charts, their periods and methods for next time, separately for sample data and real prices.
 
 ## Trading methods
 
-Click a method at the left to see its lines, where its rules would have entered, and the stop and target of each setup. A panel explains the rules and sums up the setups on this chart. Click it again to hide it. If the method does not work on the current range, the chart switches to one that does. The checkboxes in the panel hide single lines.
+Click a method at the left to see its lines, where its rules would have entered, and the stop and target of each setup. Click it again to hide it. The chart keeps its size.
+
+The method's name appears above the chart, next to the stock. Click the name to open a panel that explains the rules and sums up the setups on this chart, and click it again, or press `Esc`, to close it. The panel lies over the chart and starts closed. `Show on chart` closes it too, so that it does not cover the setup. If the method does not work on the current range, the chart switches to one that does. The checkboxes in the panel hide single lines.
 
 The chart says why a setup was entered and how it ended, with a dot at the exit. The area below or above the entry is red up to the stop and green up to the target. Methods that leave by a rule have no target, so their green area shows the profit instead. `Show on chart` moves to a setup, and zooms in on a short one. The period buttons zoom out again. If no setup is in view, a note says when the last one was and what the method is waiting for.
 
