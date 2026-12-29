@@ -151,7 +151,8 @@ impl Market {
             inner.newest[slot] = inner.charts_requested;
             (inner.charts_requested, Arc::clone(&inner.feed))
         };
-        let load = |timeframe| Ok(Chart::new(timeframe, &feed.history(&symbol, timeframe)?));
+        let market = feed.market(&symbol);
+        let load = |timeframe| Ok(Chart::new(market, timeframe, &feed.history(&symbol, timeframe)?));
         let (chart, finer) = thread::scope(|scope| {
             let finer = (candles != timeframe).then(|| scope.spawn(|| load(candles)));
             // Without finer candles, the chart's own ones are shown.
@@ -166,7 +167,7 @@ impl Market {
         if inner.newest[slot] == id {
             inner.open[slot] = Some(OpenChart { id, symbol, chart: chart.clone(), finer });
         }
-        Ok(ChartReply { id, shown_from: range.start(timeframe, chart.bars()), chart, finer: shown })
+        Ok(ChartReply { id, shown_from: range.start(market, timeframe, chart.bars()), chart, finer: shown })
     }
 
     /// Runs `work` on an open chart with the market's time, unless another one took its slot.

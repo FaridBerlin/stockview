@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::{Bar, Quote, Stock, Timeframe, Trade};
+use crate::{Bar, Market, Quote, Stock, Timeframe, Trade};
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum FeedError {
@@ -42,6 +42,9 @@ pub struct Changes {
 /// `search`, `history` and `quotes` may wait for the network. The others return at once.
 pub trait Feed: Send + Sync {
     fn info(&self) -> FeedInfo;
+
+    /// Where a stock is traded, which decides its trading hours.
+    fn market(&self, symbol: &str) -> Market;
 
     /// The market's current time in Unix seconds. Simulated markets have their own.
     fn now(&self) -> i64;

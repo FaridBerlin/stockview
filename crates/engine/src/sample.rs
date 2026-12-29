@@ -6,14 +6,14 @@ use std::{
 use chrono::NaiveDate;
 
 use crate::{
-    Bar, Changes, Feed, FeedError, FeedInfo, Quote, Stock, Timeframe, Trade,
-    chart::apply_trade,
-    search::search,
-    session::{FULL_SESSION, close_of, next_weekday, open_of},
+    Bar, Changes, Feed, FeedError, FeedInfo, Market, Quote, Stock, Timeframe, Trade, chart::apply_trade,
+    search::search, session::next_weekday,
 };
 
 const BAR_SECONDS: i64 = 300;
-const BARS_PER_DAY: usize = (FULL_SESSION / BAR_SECONDS) as usize;
+/// The invented companies trade in New York.
+const MARKET: Market = Market::NewYork;
+const BARS_PER_DAY: usize = (MARKET.full_session() / BAR_SECONDS) as usize;
 const INTRADAY_DAYS: usize = 60;
 const MINUTE_DAYS: usize = 5;
 const TRADES_PER_SECOND: f64 = 5.0;
@@ -60,7 +60,7 @@ impl SampleFeed {
     pub fn new(now: i64) -> Self {
         let mut days = Vec::new();
         let mut day = NaiveDate::from_ymd_opt(2024, 1, 2).expect("a valid date");
-        while close_of(day) <= now {
+        while MARKET.close_of(day) <= now {
             days.push(day);
             day = next_weekday(day);
         }
@@ -97,7 +97,7 @@ impl Series {
 
 impl Simulation {
     fn now(&self) -> i64 {
-        open_of(self.day) + self.elapsed as i64
+        MARKET.open_of(self.day) + self.elapsed as i64
     }
 
     fn find(&self, symbol: &str) -> Result<&Series, FeedError> {
@@ -110,7 +110,7 @@ impl Simulation {
     /// Runs the simulated market for `seconds` of real time.
     fn advance(&mut self, seconds: f64) -> Vec<(String, Trade)> {
         self.elapsed += seconds * SPEED;
-        if self.now() >= close_of(self.day) {
+        if self.now() >= MARKET.close_of(self.day) {
             self.elapsed = 0.0;
             self.day = next_weekday(self.day);
             for s in &mut self.series {
@@ -120,7 +120,7 @@ impl Simulation {
         let time = self.now();
         let chance = (seconds * TRADES_PER_SECOND).min(1.0);
         // Scaled so that a full session of trades adds up to the stock's typical daily move.
-        let trades_per_session = FULL_SESSION as f64 / SPEED * TRADES_PER_SECOND;
+        let trades_per_session = MARKET.full_session() as f64 / SPEED * TRADES_PER_SECOND;
         let mut trades = Vec::new();
         for s in &mut self.series {
             if s.random.next() >= chance {
@@ -133,7 +133,7 @@ impl Simulation {
                 price: cents(last * step.exp()).max(0.01),
                 size: (150.0 * (0.4 + s.random.next())).round(),
             };
-            apply_trade(&mut s.bars, Timeframe::FiveMinutes, &trade);
+            apply_trade(&mut s.bars, MARKET, Timeframe::FiveMinutes, &trade);
             trades.push((s.symbol.to_owned(), trade));
         }
         trades
@@ -148,6 +148,10 @@ impl Feed for SampleFeed {
             description: "Invented companies and prices. Time runs ten times faster than in a real market.",
             starter_symbols: &["NRDV", "HALO", "KEST", "BRUN", "TILT"],
         }
+    }
+
+    fn market(&self, _symbol: &str) -> Market {
+        MARKET
     }
 
     fn now(&self) -> i64 {
@@ -202,8 +206,8 @@ fn history(random: &mut Random, days: &[NaiveDate], start: f64, drift: f64, swin
     let mut bars = Vec::with_capacity(days.len() * BARS_PER_DAY);
     let mut price = start;
     for &day in days {
-        let open = open_of(day);
-        let bars_today = ((close_of(day) - open) / BAR_SECONDS) as usize;
+        let open = MARKET.open_of(day);
+        let bars_today = ((MARKET.close_of(day) - open) / BAR_SECONDS) as usize;
         price *= (random.normal() * swing * 0.35).exp(); // overnight gap
         let trend = drift + random.normal() * swing * 0.3;
         let activity = (random.normal() * 0.35).exp();
@@ -301,7 +305,7 @@ mod tests {
         let feed = SampleFeed::new(SUNDAY);
         let price = quote(&feed, "NRDV").price;
         for timeframe in Timeframe::ALL {
-            let chart = Chart::new(timeframe, &feed.history("NRDV", timeframe).unwrap());
+            let chart = Chart::new(MARKET, timeframe, &feed.history("NRDV", timeframe).unwrap());
             let bars = chart.bars();
             assert!(bars.len() > 100);
             assert_eq!(bars.last().unwrap().close, price);
@@ -321,12 +325,12 @@ mod tests {
     #[test]
     fn live_trades_continue_on_the_next_weekday_and_move_the_quote() {
         let feed = SampleFeed::new(SUNDAY);
-        let monday = open_of(NaiveDate::from_ymd_opt(2026, 12, 28).unwrap());
+        let monday = MARKET.open_of(NaiveDate::from_ymd_opt(2026, 12, 28).unwrap());
         let close = quote(&feed, "NRDV").price;
         let mut last = None;
         for _ in 0..200 {
             for (symbol, trade) in feed.lock().advance(0.05) {
-                assert!(trade.time >= monday && trade.time < monday + FULL_SESSION);
+                assert!(trade.time >= monday && trade.time < monday + MARKET.full_session());
                 if symbol == "NRDV" {
                     last = Some(trade.price);
                 }
@@ -340,7 +344,7 @@ mod tests {
     #[test]
     fn starts_a_new_day_when_a_session_ends() {
         let feed = SampleFeed::new(SUNDAY);
-        for _ in 0..(FULL_SESSION as f64 / SPEED) as usize + 1 {
+        for _ in 0..(MARKET.full_session() as f64 / SPEED) as usize + 1 {
             feed.lock().advance(1.0);
         }
         assert_eq!(feed.lock().day, NaiveDate::from_ymd_opt(2026, 12, 29).unwrap());
@@ -361,7 +365,7 @@ mod tests {
         let feed = SampleFeed::new(SUNDAY);
         let bars = feed.history("NRDV", Timeframe::FiveMinutes).unwrap();
         let on = |day| {
-            let open = open_of(NaiveDate::from_ymd_opt(2026, 12, day).unwrap());
+            let open = MARKET.open_of(NaiveDate::from_ymd_opt(2026, 12, day).unwrap());
             bars.iter().filter(|b| (open..open + 86_400).contains(&b.time)).count()
         };
         assert_eq!((on(23), on(24)), (78, 42));

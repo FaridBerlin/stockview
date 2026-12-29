@@ -6,9 +6,8 @@ use super::{
     trades::{Entry, Side},
 };
 use crate::{
-    Bar, LinePoint,
+    Bar, LinePoint, Market,
     levels::{LOOKBACK, LevelKind, REACH, Turn, cluster, turning_points},
-    session::{date_of, open_of},
 };
 
 const OPENING_SECONDS: i64 = 15 * 60;
@@ -33,19 +32,19 @@ pub struct Plan {
     pub reason: Reason,
 }
 
-pub fn plan(method: Method, bars: &[Bar]) -> Plan {
+pub fn plan(method: Method, market: Market, bars: &[Bar]) -> Plan {
     match method {
-        Method::OpeningRange => opening_range(bars),
-        Method::Vwap => vwap_touch(bars),
-        Method::Gap => gap(bars),
-        Method::Scalping => scalping(bars),
+        Method::OpeningRange => opening_range(market, bars),
+        Method::Vwap => vwap_touch(market, bars),
+        Method::Gap => gap(market, bars),
+        Method::Scalping => scalping(market, bars),
         Method::Momentum => momentum(bars),
         Method::MeanReversion => mean_reversion(bars),
         Method::TrendPullback => trend_pullback(bars),
         Method::Breakout => breakout(bars),
         Method::AverageCross => average_cross(bars),
         Method::DipBuying => dip_buying(bars),
-        Method::PivotPoints => pivot_points(bars),
+        Method::PivotPoints => pivot_points(market, bars),
         Method::Macd => macd(bars),
         Method::Ichimoku => ichimoku(bars),
         Method::Fibonacci => fibonacci(bars),
@@ -61,6 +60,7 @@ impl Plan {
 
 /// One trading day within a list of bars.
 struct Day<'a> {
+    market: Market,
     /// Position of the first bar in the whole list.
     start: usize,
     bars: &'a [Bar],
@@ -71,7 +71,7 @@ impl Day<'_> {
     /// How many bars belong to the first 15 minutes, and their high and low.
     /// Nothing if the data starts later that day.
     fn opening(&self) -> Option<(usize, f64, f64)> {
-        let open = open_of(date_of(self.bars[0].time));
+        let open = self.market.open_of(self.market.date_of(self.bars[0].time));
         if self.bars[0].time != open {
             return None;
         }
@@ -95,12 +95,12 @@ fn noted(reasons: HashMap<usize, String>) -> Reason {
     Box::new(move |i, _| reasons.get(&i).cloned().unwrap_or_default())
 }
 
-fn days(bars: &[Bar]) -> Vec<Day<'_>> {
+fn days(market: Market, bars: &[Bar]) -> Vec<Day<'_>> {
     let mut start = 0;
     let mut previous_close = None;
-    bars.chunk_by(|a, b| date_of(a.time) == date_of(b.time))
+    bars.chunk_by(|a, b| market.date_of(a.time) == market.date_of(b.time))
         .map(|chunk| {
-            let day = Day { start, bars: chunk, previous_close };
+            let day = Day { market, start, bars: chunk, previous_close };
             start += chunk.len();
             previous_close = chunk.last().map(|b| b.close);
             day
@@ -132,10 +132,10 @@ fn line(name: &'static str, look: Look, bars: &[Bar], values: &Line) -> MethodLi
     MethodLine { name, look, own_scale: false, pieces: vec![points.collect()] }
 }
 
-fn vwap(bars: &[Bar]) -> (Line, MethodLine) {
+fn vwap(market: Market, bars: &[Bar]) -> (Line, MethodLine) {
     let mut values = Vec::with_capacity(bars.len());
     let mut pieces = Vec::new();
-    for day in days(bars) {
+    for day in days(market, bars) {
         let (mut value, mut volume) = (0.0, 0.0);
         let mut piece = Vec::with_capacity(day.bars.len());
         for bar in day.bars {
@@ -164,9 +164,9 @@ fn crossing(a: &Line, b: &Line, i: usize) -> Option<Side> {
     }
 }
 
-fn opening_range(bars: &[Bar]) -> Plan {
+fn opening_range(market: Market, bars: &[Bar]) -> Plan {
     let (mut highs, mut lows, mut entries) = (Vec::new(), Vec::new(), Vec::new());
-    for day in days(bars) {
+    for day in days(market, bars) {
         let Some((count, high, low)) = day.opening() else { continue };
         highs.push(day.level(high));
         lows.push(day.level(low));
@@ -198,10 +198,10 @@ fn behind_level(bar: &Bar, side: Side, level: f64, range: f64) -> f64 {
     }
 }
 
-fn vwap_touch(bars: &[Bar]) -> Plan {
-    let (values, shown) = vwap(bars);
+fn vwap_touch(market: Market, bars: &[Bar]) -> Plan {
+    let (values, shown) = vwap(market, bars);
     let mut entries = Vec::new();
-    for day in days(bars) {
+    for day in days(market, bars) {
         for i in day.start + 3..day.start + day.bars.len() {
             for side in [Side::Buy, Side::Short] {
                 if turns_at(bars, i, side, |i| values[i]) {
@@ -213,10 +213,10 @@ fn vwap_touch(bars: &[Bar]) -> Plan {
     Plan::new(vec![shown], entries, either("back above VWAP", "back below VWAP"))
 }
 
-fn gap(bars: &[Bar]) -> Plan {
+fn gap(market: Market, bars: &[Bar]) -> Plan {
     let (mut closes, mut highs, mut lows) = (Vec::new(), Vec::new(), Vec::new());
     let (mut entries, mut reasons) = (Vec::new(), HashMap::new());
-    for day in days(bars) {
+    for day in days(market, bars) {
         let (Some(previous), Some((count, high, low))) = (day.previous_close, day.opening()) else {
             continue;
         };
@@ -248,9 +248,9 @@ fn gap(bars: &[Bar]) -> Plan {
     Plan::new(lines, entries, noted(reasons))
 }
 
-fn scalping(bars: &[Bar]) -> Plan {
+fn scalping(market: Market, bars: &[Bar]) -> Plan {
     let (fast, slow) = (math::ema(bars, 9), math::ema(bars, 21));
-    let (average, _) = vwap(bars);
+    let (average, _) = vwap(market, bars);
     let entries = (0..bars.len())
         .filter_map(|i| {
             let side = crossing(&fast, &slow, i)?;
@@ -391,8 +391,8 @@ fn pivot_levels(day: &Day) -> Option<[f64; 5]> {
     Some([pivot - range, 2.0 * pivot - high, pivot, 2.0 * pivot - low, pivot + range])
 }
 
-fn pivot_points(bars: &[Bar]) -> Plan {
-    let days = days(bars);
+fn pivot_points(market: Market, bars: &[Bar]) -> Plan {
+    let days = days(market, bars);
     let range = math::atr(bars, 14);
     const NAMES: [&str; 5] = ["S2", "S1", "Pivot", "R1", "R2"];
     let mut shown = NAMES.map(|_| Vec::new());
@@ -666,10 +666,11 @@ fn closes(bars: &[Bar]) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Market::NewYork;
     use chrono::NaiveDate;
 
     fn open(day: u32) -> i64 {
-        open_of(NaiveDate::from_ymd_opt(2026, 12, day).unwrap())
+        NewYork.open_of(NaiveDate::from_ymd_opt(2026, 12, day).unwrap())
     }
 
     /// Five-minute bars that move from one close to the next, with a wick of 0.1.
@@ -708,7 +709,7 @@ mod tests {
     }
 
     fn found(method: Method, bars: &[Bar]) -> Vec<(usize, Side)> {
-        plan(method, bars).entries.iter().map(|e| (e.bar, e.side)).collect()
+        plan(method, NewYork, bars).entries.iter().map(|e| (e.bar, e.side)).collect()
     }
 
     #[test]
@@ -716,7 +717,7 @@ mod tests {
         let mut bars = session(21, 100.0, &[101.0, 99.0, 100.0, 100.5, 102.0, 98.0]);
         bars.extend(session(22, 100.0, &[101.0, 99.0, 100.0, 98.0, 103.0]));
         assert_eq!(found(Method::OpeningRange, &bars), [(4, Side::Buy), (9, Side::Short)]);
-        let first = plan(Method::OpeningRange, &bars).entries[0];
+        let first = plan(Method::OpeningRange, NewYork, &bars).entries[0];
         assert!((first.stop - 98.9).abs() < 1e-9);
         assert!((first.target.unwrap() - 108.2).abs() < 1e-9);
     }
@@ -732,19 +733,19 @@ mod tests {
         let mut bars = session(21, 100.0, &[101.0, 102.0, 103.0, 104.0, 104.0]);
         bars[4].low = 101.0; // dips through VWAP, which is near 102, and closes above it
         assert_eq!(found(Method::Vwap, &bars), [(4, Side::Buy)]);
-        assert_eq!(plan(Method::Vwap, &bars).entries[0].stop, 101.0);
+        assert_eq!(plan(Method::Vwap, NewYork, &bars).entries[0].stop, 101.0);
     }
 
     #[test]
     fn gaps_either_continue_or_fill() {
         let yesterday = session(21, 100.0, &[100.0, 100.0]);
         let day = |closes: &[f64]| [yesterday.clone(), session(22, 103.0, closes)].concat();
-        let up = plan(Method::Gap, &day(&[103.5, 103.0, 103.2, 104.0])).entries;
+        let up = plan(Method::Gap, NewYork, &day(&[103.5, 103.0, 103.2, 104.0])).entries;
         assert_eq!((up[0].bar, up[0].side), (5, Side::Buy));
-        let fill = plan(Method::Gap, &day(&[103.5, 103.0, 103.2, 102.0])).entries;
+        let fill = plan(Method::Gap, NewYork, &day(&[103.5, 103.0, 103.2, 102.0])).entries;
         assert_eq!((fill[0].side, fill[0].target), (Side::Short, Some(100.0)));
         let small = [yesterday.clone(), session(22, 100.2, &[100.3, 100.2, 100.3, 102.0])].concat();
-        assert!(plan(Method::Gap, &small).entries.is_empty());
+        assert!(plan(Method::Gap, NewYork, &small).entries.is_empty());
     }
 
     #[test]
@@ -760,7 +761,7 @@ mod tests {
     fn mean_reversion_waits_for_the_return() {
         let mut closes = vec![100.0; 25];
         closes.extend([95.0, 94.0, 97.0]);
-        let plan = plan(Method::MeanReversion, &session(21, 100.0, &closes));
+        let plan = plan(Method::MeanReversion, NewYork, &session(21, 100.0, &closes));
         assert_eq!(plan.entries.len(), 1);
         assert_eq!((plan.entries[0].bar, plan.entries[0].side), (27, Side::Buy));
         assert!(plan.entries[0].target.unwrap() > 97.0);
@@ -783,7 +784,7 @@ mod tests {
     #[test]
     fn breakout_buys_highs_and_leaves_at_lows() {
         let bars = daily((0..25).map(|_| 100.0).chain([105.0, 106.0, 90.0]));
-        let plan = plan(Method::Breakout, &bars);
+        let plan = plan(Method::Breakout, NewYork, &bars);
         assert_eq!(plan.entries.iter().map(|e| e.bar).collect::<Vec<_>>(), [25]);
         assert!(!(plan.leave)(26, Side::Buy));
         assert!((plan.leave)(27, Side::Buy));
@@ -805,7 +806,7 @@ mod tests {
     fn dip_buying_needs_a_long_uptrend() {
         let rising = (0..210).map(|i| 100.0 + f64::from(i));
         let bars = daily(rising.chain([299.0, 290.0, 308.0]));
-        let plan = plan(Method::DipBuying, &bars);
+        let plan = plan(Method::DipBuying, NewYork, &bars);
         assert_eq!(plan.entries.first().map(|e| e.bar), Some(210));
         assert!((plan.leave)(212, Side::Buy));
         assert!(found(Method::DipBuying, &daily((0..210).map(|i| 400.0 - f64::from(i)))).is_empty());
@@ -817,7 +818,7 @@ mod tests {
         let yesterday = session(21, 100.0, &[[110.0, 104.0].as_slice(), &[105.0; 10]].concat());
         let mut today = session(22, 107.0, &[107.0, 107.0, 106.0, 105.5]);
         today[3].low = 104.9;
-        let plan = plan(Method::PivotPoints, &[yesterday.clone(), today].concat());
+        let plan = plan(Method::PivotPoints, NewYork, &[yesterday.clone(), today].concat());
         assert_eq!(plan.entries.len(), 1);
         let Entry { bar, side, stop, target } = plan.entries[0];
         assert_eq!((bar, side), (15, Side::Buy));
@@ -827,7 +828,7 @@ mod tests {
         // Without its first bar, yesterday's high and low are not certain.
         let mut late = yesterday[1..].to_vec();
         late.extend(session(22, 107.0, &[107.0; 4]));
-        assert!(super::plan(Method::PivotPoints, &late).lines[0].pieces.is_empty());
+        assert!(super::plan(Method::PivotPoints, NewYork, &late).lines[0].pieces.is_empty());
     }
 
     #[test]
@@ -836,7 +837,7 @@ mod tests {
         let dip = (1..=20).map(|i| 329.0 - 3.0 * f64::from(i));
         let recovery = (1..=20).map(|i| 269.0 + 3.0 * f64::from(i));
         let bars = daily(rise.chain(dip).chain(recovery));
-        let plan = plan(Method::Macd, &bars);
+        let plan = plan(Method::Macd, NewYork, &bars);
         assert_eq!(plan.entries.len(), 1);
         assert!(plan.entries[0].bar > 249);
         assert_eq!(plan.lines.iter().filter(|l| l.own_scale).count(), 2);
@@ -864,7 +865,7 @@ mod tests {
     fn fibonacci_buys_the_bounce_from_half_the_move() {
         // The move runs from 99 to 141, so half of it is lost at 120 and 78.6% at 108.
         let bars = after_a_rise(&[136.0, 131.0, 127.0, 123.0, 118.0, 115.0, 121.0, 122.0]);
-        let plan = plan(Method::Fibonacci, &bars);
+        let plan = plan(Method::Fibonacci, NewYork, &bars);
         assert_eq!(plan.entries.len(), 1);
         let Entry { bar, side, stop, target } = plan.entries[0];
         assert_eq!((bar, side, target), (36, Side::Buy, Some(141.0)));
@@ -891,7 +892,7 @@ mod tests {
     fn fibonacci_shows_the_levels_that_an_entry_came_from() {
         let wave = |i: i32| 100.0 + 10.0 * (f64::from(i) / 6.0).sin() + 4.0 * (f64::from(i) / 2.5).sin();
         let bars = daily((0..300).map(wave));
-        let Plan { lines, parts, entries, .. } = plan(Method::Fibonacci, &bars);
+        let Plan { lines, parts, entries, .. } = plan(Method::Fibonacci, NewYork, &bars);
         assert!(entries.len() > 3);
         for e in entries {
             let part = parts.iter().rposition(|t| *t <= bars[e.bar].time).unwrap();
@@ -912,11 +913,11 @@ mod tests {
             [21, 22, 23].into_iter().flat_map(|day| session(day, closes[0], &closes)).collect();
         for method in Method::ALL {
             for bars in [&days, &hours] {
-                let Plan { entries: all, reason, .. } = plan(method, bars);
+                let Plan { entries: all, reason, .. } = plan(method, NewYork, bars);
                 assert!(all.iter().all(|e| !reason(e.bar, e.side).is_empty()), "{method:?}");
                 for end in (1..bars.len()).step_by(7) {
                     let known: Vec<_> = all.iter().filter(|e| e.bar < end).copied().collect();
-                    assert_eq!(plan(method, &bars[..end]).entries, known, "{method:?} up to {end}");
+                    assert_eq!(plan(method, NewYork, &bars[..end]).entries, known, "{method:?} up to {end}");
                 }
             }
         }

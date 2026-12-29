@@ -1,9 +1,6 @@
 use serde::Serialize;
 
-use crate::{
-    Bar, Timeframe, Trade,
-    session::{bar_start, date_of},
-};
+use crate::{Bar, Market, Timeframe, Trade};
 
 const SHORT: usize = 20;
 const LONG: usize = 50;
@@ -17,6 +14,8 @@ pub struct LinePoint {
 /// Candles and indicators for one timeframe, kept up to date trade by trade.
 #[derive(Debug, Clone, Serialize)]
 pub struct Chart {
+    #[serde(skip)]
+    market: Market,
     #[serde(skip)]
     timeframe: Timeframe,
     bars: Vec<Bar>,
@@ -62,9 +61,10 @@ fn typical_price(bar: &Bar) -> f64 {
 
 impl Chart {
     /// Builds a chart from finer bars in ascending time order.
-    pub fn new(timeframe: Timeframe, source: &[Bar]) -> Self {
-        let bars = aggregate(timeframe, source);
+    pub fn new(market: Market, timeframe: Timeframe, source: &[Bar]) -> Self {
+        let bars = aggregate(market, timeframe, source);
         let mut chart = Self {
+            market,
             timeframe,
             sma20: moving_average(&bars, SHORT),
             sma50: moving_average(&bars, LONG),
@@ -82,6 +82,10 @@ impl Chart {
         chart
     }
 
+    pub fn market(&self) -> Market {
+        self.market
+    }
+
     pub fn timeframe(&self) -> Timeframe {
         self.timeframe
     }
@@ -93,7 +97,7 @@ impl Chart {
     /// Applies a trade to the newest bar, or starts a new one.
     /// Late trades that belong to an earlier bar are ignored.
     pub fn apply(&mut self, trade: &Trade) {
-        let started = match apply_trade(&mut self.bars, self.timeframe, trade) {
+        let started = match apply_trade(&mut self.bars, self.market, self.timeframe, trade) {
             Applied::Ignored => return,
             Applied::Updated => false,
             Applied::Started => true,
@@ -127,7 +131,9 @@ impl Chart {
     /// Prepares the VWAP totals for bar `i`: adds the bar before it, or starts over on a new day.
     fn roll_session(&mut self, i: usize) {
         match i.checked_sub(1).map(|p| self.bars[p]) {
-            Some(previous) if date_of(previous.time) == date_of(self.bars[i].time) => {
+            Some(previous)
+                if self.market.date_of(previous.time) == self.market.date_of(self.bars[i].time) =>
+            {
                 self.session.add(&previous);
             }
             _ => self.session = VwapSession::default(),
@@ -159,10 +165,10 @@ fn moving_average(bars: &[Bar], length: usize) -> Vec<LinePoint> {
         .collect()
 }
 
-fn aggregate(timeframe: Timeframe, source: &[Bar]) -> Vec<Bar> {
+fn aggregate(market: Market, timeframe: Timeframe, source: &[Bar]) -> Vec<Bar> {
     let mut out: Vec<Bar> = Vec::new();
     for bar in source {
-        let start = bar_start(timeframe, bar.time);
+        let start = market.bar_start(timeframe, bar.time);
         match out.last_mut() {
             Some(last) if last.time == start => {
                 last.high = last.high.max(bar.high);
@@ -183,8 +189,13 @@ pub(crate) enum Applied {
     Ignored,
 }
 
-pub(crate) fn apply_trade(bars: &mut Vec<Bar>, timeframe: Timeframe, trade: &Trade) -> Applied {
-    let start = bar_start(timeframe, trade.time);
+pub(crate) fn apply_trade(
+    bars: &mut Vec<Bar>,
+    market: Market,
+    timeframe: Timeframe,
+    trade: &Trade,
+) -> Applied {
+    let start = market.bar_start(timeframe, trade.time);
     match bars.last_mut() {
         Some(last) if start < last.time => Applied::Ignored,
         Some(last) if start == last.time => {
@@ -205,11 +216,11 @@ pub(crate) fn apply_trade(bars: &mut Vec<Bar>, timeframe: Timeframe, trade: &Tra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::open_of;
+    use crate::Market::NewYork;
     use chrono::NaiveDate;
 
     fn open(day: u32) -> i64 {
-        open_of(NaiveDate::from_ymd_opt(2026, 12, day).unwrap())
+        NewYork.open_of(NaiveDate::from_ymd_opt(2026, 12, day).unwrap())
     }
 
     fn flat(time: i64, price: f64, volume: f64) -> Bar {
@@ -223,7 +234,7 @@ mod tests {
             Bar { time: t, open: 5.0, high: 8.0, low: 4.0, close: 6.0, volume: 10.0 },
             Bar { time: t + 300, open: 6.0, high: 9.0, low: 3.0, close: 7.0, volume: 20.0 },
         ];
-        let chart = Chart::new(Timeframe::Day, &bars);
+        let chart = Chart::new(NewYork, Timeframe::Day, &bars);
         assert_eq!(chart.bars(), [Bar { time: t, open: 5.0, high: 9.0, low: 3.0, close: 7.0, volume: 30.0 }]);
     }
 
@@ -249,10 +260,10 @@ mod tests {
     #[test]
     fn vwap_is_weighted_by_volume_and_restarts_each_day() {
         let bars = [flat(open(21), 10.0, 1.0), flat(open(21) + 300, 20.0, 3.0), flat(open(22), 50.0, 2.0)];
-        let chart = Chart::new(Timeframe::FiveMinutes, &bars);
+        let chart = Chart::new(NewYork, Timeframe::FiveMinutes, &bars);
         let values: Vec<_> = chart.vwap.iter().map(|p| p.value).collect();
         assert_eq!(values, [10.0, 17.5, 50.0]);
-        assert!(Chart::new(Timeframe::Day, &bars).vwap.is_empty());
+        assert!(Chart::new(NewYork, Timeframe::Day, &bars).vwap.is_empty());
     }
 
     /// Updating trade by trade must give the same chart as building it from scratch.
@@ -270,12 +281,12 @@ mod tests {
             .collect();
         for timeframe in Timeframe::ALL {
             let mut source = Vec::new();
-            let mut live = Chart::new(timeframe, &[]);
+            let mut live = Chart::new(NewYork, timeframe, &[]);
             for trade in &trades {
-                apply_trade(&mut source, Timeframe::OneMinute, trade);
+                apply_trade(&mut source, NewYork, Timeframe::OneMinute, trade);
                 live.apply(trade);
             }
-            let rebuilt = Chart::new(timeframe, &source);
+            let rebuilt = Chart::new(NewYork, timeframe, &source);
             assert_eq!(live.bars, rebuilt.bars, "{timeframe:?}");
             for (a, b) in [(&live.sma20, &rebuilt.sma20), (&live.sma50, &rebuilt.sma50)] {
                 assert_eq!(a, b, "{timeframe:?}");
@@ -287,7 +298,8 @@ mod tests {
     #[test]
     fn ignores_late_trades() {
         let t = open(21);
-        let mut chart = Chart::new(Timeframe::FiveMinutes, &[flat(t, 10.0, 1.0), flat(t + 300, 11.0, 1.0)]);
+        let mut chart =
+            Chart::new(NewYork, Timeframe::FiveMinutes, &[flat(t, 10.0, 1.0), flat(t + 300, 11.0, 1.0)]);
         let before = chart.tail();
         chart.apply(&Trade { time: t + 10, price: 99.0, size: 5.0 });
         assert_eq!(chart.tail(), before);

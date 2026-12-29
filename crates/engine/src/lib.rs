@@ -22,4 +22,5 @@ pub use measure::{Measure, measure};
 pub use methods::{Method, MethodInfo, MethodLine, MethodResult, Outcome, Setup, Side, Style, Summary};
 pub use range::Range;
 pub use sample::SampleFeed;
+pub use session::Market;
 pub use types::{Bar, Quote, Stock, Timeframe, Trade};

@@ -1,9 +1,6 @@
 use serde::Serialize;
 
-use crate::{
-    Bar,
-    session::{close_of, date_of},
-};
+use crate::{Bar, Market};
 
 /// Entries with a smaller distance to the stop than this share of the price are skipped.
 /// They would be stopped out by ordinary noise.
@@ -99,6 +96,7 @@ impl Summary {
 /// When a bar reaches both the stop and the target, the stop counts, because the bar does not
 /// show which came first. When the price jumps past the stop, the worse price counts.
 pub fn follow(
+    market: Market,
     bars: &[Bar],
     entries: &[Entry],
     day_trading: Option<i64>,
@@ -114,11 +112,11 @@ pub fn follow(
         if entry.bar < free_from || risk < start.close * SMALLEST_RISK || pointless {
             continue;
         }
-        let day = date_of(start.time);
+        let day = market.date_of(start.time);
         let ends_day = |i: usize| {
             day_trading.is_some_and(|now| match bars.get(i + 1) {
-                Some(next) => date_of(next.time) != day,
-                None => now >= close_of(day),
+                Some(next) => market.date_of(next.time) != day,
+                None => now >= market.close_of(day),
             })
         };
         if ends_day(entry.bar) {
@@ -168,11 +166,11 @@ pub fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::open_of;
+    use crate::Market::NewYork;
     use chrono::NaiveDate;
 
     fn open(day: u32) -> i64 {
-        open_of(NaiveDate::from_ymd_opt(2026, 12, day).unwrap())
+        NewYork.open_of(NaiveDate::from_ymd_opt(2026, 12, day).unwrap())
     }
 
     /// Bars given as (open, high, low, close), five minutes apart.
@@ -195,7 +193,7 @@ mod tests {
     const START: (f64, f64, f64, f64) = (99.0, 100.0, 99.0, 100.0);
 
     fn one(prices: &[(f64, f64, f64, f64)], entry: Entry) -> (Outcome, f64) {
-        let setups = follow(&bars(21, prices), &[entry], Some(open(21)), &|_, _| false);
+        let setups = follow(NewYork, &bars(21, prices), &[entry], Some(open(21)), &|_, _| false);
         assert_eq!(setups.len(), 1);
         (setups[0].outcome, setups[0].result)
     }
@@ -226,9 +224,9 @@ mod tests {
     fn day_trades_end_with_the_day() {
         let mut two_days = bars(21, &[START, (100.0, 102.0, 99.0, 101.0)]);
         two_days.extend(bars(22, &[(101.0, 110.0, 101.0, 109.0)]));
-        let day = follow(&two_days, &[BUY], Some(open(21)), &|_, _| false);
+        let day = follow(NewYork, &two_days, &[BUY], Some(open(21)), &|_, _| false);
         assert_eq!((day[0].outcome, day[0].result), (Outcome::DayEnd, 0.5));
-        let swing = follow(&two_days, &[BUY], None, &|_, _| false);
+        let swing = follow(NewYork, &two_days, &[BUY], None, &|_, _| false);
         assert_eq!(swing[0].outcome, Outcome::Target);
     }
 
@@ -237,7 +235,7 @@ mod tests {
         // Nobody traded this stock in the last hours, so there is no bar right before the close.
         let outcome = |day, now| {
             let bars = bars(day, &[START, (100.0, 102.0, 99.0, 101.0)]);
-            follow(&bars, &[BUY], Some(now), &|_, _| false)[0].outcome
+            follow(NewYork, &bars, &[BUY], Some(now), &|_, _| false)[0].outcome
         };
         let hours = |day, hours: f64| open(day) + (hours * 3600.0) as i64;
         assert_eq!(outcome(21, hours(21, 6.4)), Outcome::Open);
@@ -251,7 +249,7 @@ mod tests {
     fn holds_one_position_at_a_time() {
         let prices = [START, START, (100.0, 105.0, 99.0, 104.0), START];
         let entries = [BUY, Entry { bar: 1, ..BUY }, Entry { bar: 3, ..BUY }];
-        assert_eq!(follow(&bars(21, &prices), &entries, Some(open(21)), &|_, _| false).len(), 2);
+        assert_eq!(follow(NewYork, &bars(21, &prices), &entries, Some(open(21)), &|_, _| false).len(), 2);
     }
 
     #[test]

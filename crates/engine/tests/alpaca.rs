@@ -10,7 +10,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stock_view_engine::{
-    Alpaca, AlpacaOptions, Changes, Chart, Credentials, Feed, FeedError, Method, Outcome, Timeframe,
+    Alpaca, AlpacaOptions, Changes, Chart, Credentials, Feed, FeedError, Market, Method, Outcome, Timeframe,
 };
 use tungstenite::{Message, WebSocket};
 
@@ -237,7 +237,7 @@ fn ignores_trading_after_an_early_close() {
     let bars = feed.history("BE", Timeframe::FiveMinutes).unwrap();
     assert_eq!(bars.last().unwrap().close, 96.0);
 
-    let chart = Chart::new(Timeframe::FiveMinutes, &bars);
+    let chart = Chart::new(Market::NewYork, Timeframe::FiveMinutes, &bars);
     let result = Method::OpeningRange.apply(&chart, monday()).unwrap();
     let setup = &result.setups[0];
     assert_eq!((setup.entry, setup.stop, setup.outcome), (97.0, 101.0, Outcome::DayEnd));

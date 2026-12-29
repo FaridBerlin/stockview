@@ -23,11 +23,10 @@ use rest::{Rest, Source};
 use stream::Stream;
 
 use crate::{
-    Bar, Changes, Feed, FeedError, FeedInfo, Quote, Stock, Timeframe, Trade,
-    search::search,
-    session::{date_of, is_regular_hours},
+    Bar, Changes, Feed, FeedError, FeedInfo, Market, Quote, Stock, Timeframe, Trade, search::search,
 };
 
+const MARKET: Market = Market::NewYork;
 const DAY: i64 = 86_400;
 /// How recent prices from all exchanges may be. One minute more than the plan's limit, to be safe.
 const DELAY: i64 = 16 * 60;
@@ -130,7 +129,7 @@ impl Shared {
             if rounds % RELOAD_EVERY == 0 {
                 let _ = self.load_quotes(&self.stream.watched());
             }
-            if !is_regular_hours((self.clock)()) {
+            if !MARKET.is_regular_hours((self.clock)()) {
                 continue;
             }
             for (symbol, trade) in self.rest.latest_trades(&self.stream.not_streamed()).unwrap_or_default() {
@@ -178,7 +177,7 @@ impl Shared {
             book.set_closes(symbol, bars);
         }
         for (symbol, trade) in &latest {
-            if trade.time >= now - DELAY && is_regular_hours(trade.time) {
+            if trade.time >= now - DELAY && MARKET.is_regular_hours(trade.time) {
                 book.apply(symbol, trade);
             }
         }
@@ -200,22 +199,22 @@ impl Shared {
             let mut part = self.rest.bars(&one, step, from, to, source)?;
             bars.append(&mut part.remove(symbol).unwrap_or_default());
         }
-        bars.retain(|b| is_regular_hours(b.time));
+        bars.retain(|b| MARKET.is_regular_hours(b.time));
         Ok(bars)
     }
 
     fn daily(&self, symbol: &str, years: i64) -> Result<Vec<Bar>, FeedError> {
         let now = (self.clock)();
-        let today = date_of(now);
+        let today = MARKET.date_of(now);
         let one = [symbol.to_owned()];
         let mut found =
             self.rest.bars(&one, "1Day", now - years * 365 * DAY, now - DELAY, Source::AllExchanges)?;
         let mut bars = found.remove(symbol).unwrap_or_default();
         // Today's bar is built from intraday bars instead, so it can include the last few minutes.
         let recent = self.intraday(symbol, "5Min", now - DAY)?;
-        if recent.iter().any(|b| date_of(b.time) == today) {
-            bars.retain(|b| date_of(b.time) < today);
-            bars.extend(recent.into_iter().filter(|b| date_of(b.time) == today));
+        if recent.iter().any(|b| MARKET.date_of(b.time) == today) {
+            bars.retain(|b| MARKET.date_of(b.time) < today);
+            bars.extend(recent.into_iter().filter(|b| MARKET.date_of(b.time) == today));
         }
         Ok(bars)
     }
@@ -230,6 +229,10 @@ impl Feed for Alpaca {
                           lower than the full market's. Older prices include all US exchanges.",
             starter_symbols: &["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"],
         }
+    }
+
+    fn market(&self, _symbol: &str) -> Market {
+        MARKET
     }
 
     fn now(&self) -> i64 {
@@ -277,7 +280,8 @@ impl Feed for Alpaca {
     }
 
     fn poll(&self) -> Changes {
-        let trades: Vec<_> = lock(&self.live).try_iter().filter(|(_, t)| is_regular_hours(t.time)).collect();
+        let trades: Vec<_> =
+            lock(&self.live).try_iter().filter(|(_, t)| MARKET.is_regular_hours(t.time)).collect();
         let mut book = lock(&self.shared.book);
         for (symbol, trade) in &trades {
             book.apply(symbol, trade);

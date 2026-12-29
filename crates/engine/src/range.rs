@@ -1,10 +1,7 @@
 use chrono::{Days, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    Bar, Timeframe,
-    session::{bar_end, close_of, date_of, open_of},
-};
+use crate::{Bar, Market, Timeframe};
 
 /// How much time a chart shows at first.
 ///
@@ -31,35 +28,35 @@ pub enum Range {
 
 impl Range {
     /// When the range starts, counted back from the end of the newest bar.
-    pub fn start(self, timeframe: Timeframe, bars: &[Bar]) -> Option<i64> {
+    pub fn start(self, market: Market, timeframe: Timeframe, bars: &[Bar]) -> Option<i64> {
         let last = bars.last()?;
-        let end = bar_end(timeframe, last.time);
-        let today = date_of(last.time);
-        let same_time = |date: NaiveDate| open_of(date) + (end - open_of(today));
+        let end = market.bar_end(timeframe, last.time);
+        let today = market.date_of(last.time);
+        let same_time = |date: NaiveDate| market.open_of(date) + (end - market.open_of(today));
         Some(match self {
-            Self::Hour => trading_hours_before(bars, end, 1),
-            Self::FourHours => trading_hours_before(bars, end, 4),
-            Self::EightHours => trading_hours_before(bars, end, 8),
-            Self::Day if end >= close_of(today) => open_of(today),
-            Self::Day => match bars.iter().rev().map(|b| date_of(b.time)).find(|d| *d != today) {
+            Self::Hour => trading_hours_before(market, bars, end, 1),
+            Self::FourHours => trading_hours_before(market, bars, end, 4),
+            Self::EightHours => trading_hours_before(market, bars, end, 8),
+            Self::Day if end >= market.close_of(today) => market.open_of(today),
+            Self::Day => match bars.iter().rev().map(|b| market.date_of(b.time)).find(|d| *d != today) {
                 // If the day before was short, today may have gone on for longer already.
-                Some(before) => same_time(before).min(close_of(before)),
-                None => open_of(today),
+                Some(before) => same_time(before).min(market.close_of(before)),
+                None => market.open_of(today),
             },
             Self::Week => same_time(today - Days::new(7)),
-            Self::HalfYear => open_of(today - Months::new(6)),
+            Self::HalfYear => market.open_of(today - Months::new(6)),
         })
     }
 }
 
 /// Days without any bars, such as holidays, are skipped.
-fn trading_hours_before(bars: &[Bar], end: i64, hours: i64) -> i64 {
+fn trading_hours_before(market: Market, bars: &[Bar], end: i64, hours: i64) -> i64 {
     let mut missing = hours * 3600;
     let mut start = end;
-    for day in bars.chunk_by(|a, b| date_of(a.time) == date_of(b.time)).rev() {
-        let date = date_of(day[0].time);
-        let until = close_of(date).min(end);
-        start = (until - missing).max(open_of(date));
+    for day in bars.chunk_by(|a, b| market.date_of(a.time) == market.date_of(b.time)).rev() {
+        let date = market.date_of(day[0].time);
+        let until = market.close_of(date).min(end);
+        start = (until - missing).max(market.open_of(date));
         missing -= until - start;
         if missing == 0 {
             break;
@@ -71,6 +68,7 @@ fn trading_hours_before(bars: &[Bar], end: i64, hours: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Market::NewYork;
     use chrono::TimeZone;
     use chrono_tz::America::New_York;
 
@@ -81,15 +79,15 @@ mod tests {
     /// Five-minute bars for the given December days. The last bar opens at `last`.
     fn bars(days: &[u32], last: i64) -> Vec<Bar> {
         days.iter()
-            .map(|&d| date_of(at(12, d, 12, 0)))
-            .flat_map(|date| (open_of(date)..close_of(date)).step_by(300))
+            .map(|&d| NewYork.date_of(at(12, d, 12, 0)))
+            .flat_map(|date| (NewYork.open_of(date)..NewYork.close_of(date)).step_by(300))
             .filter(|&time| time <= last)
             .map(|time| Bar { time, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0 })
             .collect()
     }
 
     fn start(range: Range, days: &[u32], last: i64) -> i64 {
-        range.start(Timeframe::FiveMinutes, &bars(days, last)).unwrap()
+        range.start(NewYork, Timeframe::FiveMinutes, &bars(days, last)).unwrap()
     }
 
     #[test]
@@ -132,6 +130,23 @@ mod tests {
         assert_eq!(start(Range::Week, &[23], at(12, 23, 15, 55)), at(12, 16, 16, 0));
         // Half a year back, the clocks were set to summer time.
         assert_eq!(start(Range::HalfYear, &[23], at(12, 23, 10, 55)), at(6, 23, 9, 30));
-        assert_eq!(Range::Week.start(Timeframe::Day, &[]), None);
+        assert_eq!(Range::Week.start(NewYork, Timeframe::Day, &[]), None);
+    }
+
+    #[test]
+    fn hours_follow_the_stock_s_own_market() {
+        let market = Market::Frankfurt;
+        let berlin = |day, hour, minute| {
+            chrono_tz::Europe::Berlin.with_ymd_and_hms(2026, 12, day, hour, minute, 0).unwrap().timestamp()
+        };
+        let bar = |time| Bar { time, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0 };
+        let bars: Vec<_> = [28, 29]
+            .into_iter()
+            .flat_map(|day| (berlin(day, 9, 0)..berlin(day, 17, 30)).step_by(300))
+            .filter(|time| *time < berlin(29, 11, 0))
+            .map(bar)
+            .collect();
+        // Two hours on the 29th, and the last two of the 28th.
+        assert_eq!(Range::FourHours.start(market, Timeframe::FiveMinutes, &bars), Some(berlin(28, 15, 30)));
     }
 }
