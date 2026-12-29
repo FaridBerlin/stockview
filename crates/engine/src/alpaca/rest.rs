@@ -100,7 +100,7 @@ impl Rest {
         let assets: Vec<Asset> = self.get(&url, &[("status", "active"), ("asset_class", "us_equity")])?;
         // The free plan has no prices for stocks that are only traded over the counter.
         let listed = assets.into_iter().filter(|a| a.exchange != "OTC");
-        Ok(listed.map(|a| (a.symbol.clone(), Stock { symbol: a.symbol, name: a.name })).collect())
+        Ok(listed.map(|a| (a.symbol.clone(), Stock::us(a.symbol, a.name))).collect())
     }
 
     /// Bars by symbol, in ascending time order, adjusted for stock splits.

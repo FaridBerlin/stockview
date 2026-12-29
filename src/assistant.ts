@@ -44,6 +44,7 @@ export interface Controls {
   shown(): readonly Pane[];
   state(): { source: string; watchlist: string[]; alike: boolean };
   stockName(symbol: string): string;
+  currency(symbol: string): string;
   quote(symbol: string): Quote | undefined;
   methodIds: string[];
   method(id: string): MethodInfo | null;
@@ -56,7 +57,7 @@ export interface Controls {
   addToWatchlist(stock: StockInfo, pane: Pane): Promise<void>;
 }
 
-const TIME = 'New York time, such as 2026-12-23 or 2026-12-23 10:30';
+const TIME = 'Local time of the stock’s exchange, such as 2026-12-23 or 2026-12-23 10:30';
 const from: Argument = { type: 'string', description: `Start of the period. ${TIME}. Left out: the left edge of the chart.`, optional: true };
 const to: Argument = { type: 'string', description: `End of the period. ${TIME}. Left out: the right edge of the chart.`, optional: true };
 const color: Argument = { type: 'string', description: 'Color. Left out: black.', choices: DRAWING_COLORS, optional: true };
@@ -122,8 +123,8 @@ export function createCommands(app: Controls): Record<string, Command> {
     const [left, right] = chart.visibleTimes(0);
     // The left edge may be inside a calculated bar, which then counts in full.
     const bar = isIntraday(timeframe) ? MINUTES[timeframe] * 60 : 1;
-    const start = values.from === undefined ? Math.floor(Math.round(left) / bar) * bar : parseMarketTime(String(values.from)).time;
-    const end = values.to === undefined ? right : parseMarketTime(String(values.to));
+    const start = values.from === undefined ? Math.floor(Math.round(left) / bar) * bar : parseMarketTime(String(values.from), chart.zone).time;
+    const end = values.to === undefined ? right : parseMarketTime(String(values.to), chart.zone);
     const last = typeof end === 'number' ? end : end.wholeDay ? end.time + 86_399 : end.time;
     if (start > last) throw new Error('The period ends before it starts.');
     return [start, last];
@@ -139,20 +140,20 @@ export function createCommands(app: Controls): Record<string, Command> {
 
   const covers = ({ chart }: Pane) => {
     const [first, last] = chart.period();
-    return `${formatMarketTime(first)} to ${formatMarketTime(last)}`;
+    return `${formatMarketTime(first, chart.zone)} to ${formatMarketTime(last, chart.zone)}`;
   };
 
   const point = ({ chart }: Pane, time: unknown, price: unknown): Point =>
-    ({ time: chart.nearestTime(parseMarketTime(String(time)).time), price: cents(positive(price)) });
+    ({ time: chart.nearestTime(parseMarketTime(String(time), chart.zone).time), price: cents(positive(price)) });
 
   const positive = (price: unknown): number => {
     if (!(Number(price) > 0)) throw new Error('A price must be above zero.');
     return Number(price);
   };
 
-  const add = ({ drawings }: Pane, drawing: Drawing) => {
+  const add = ({ drawings, chart }: Pane, drawing: Drawing) => {
     drawings.add([drawing]);
-    return describeDrawing(drawing);
+    return describeDrawing(drawing, chart.zone);
   };
   const base = (values: Values) => ({ id: crypto.randomUUID(), color: (values.color ?? 'black') as DrawingColor });
 
@@ -166,9 +167,11 @@ export function createCommands(app: Controls): Record<string, Command> {
     return {
       symbol: symbol || null, name: app.stockName(symbol), range: pane.range,
       candles: CANDLE_NAMES[pane.chart.candleLength],
+      currency: app.currency(symbol),
+      time_zone: chart.zone,
       price: price(pane),
       previous_close: app.quote(symbol)?.previousClose ?? null,
-      ...(symbol ? { visible_from: formatMarketTime(left), visible_to: formatMarketTime(right), chart_covers: covers(pane) } : {}),
+      ...(symbol ? { visible_from: formatMarketTime(left, chart.zone), visible_to: formatMarketTime(right, chart.zone), chart_covers: covers(pane) } : {}),
       method: pane.methods.currentId,
       lines: Object.entries(OVERLAYS).filter(([, id]) => pane.showsOverlay(id)).map(([name]) => name),
       drawings: pane.drawings.count,
@@ -203,9 +206,9 @@ export function createCommands(app: Controls): Record<string, Command> {
       leave: info.exit,
       newest_setup: newest
         ? {
-          side: newest.side, time: formatMarketTime(newest.time), entry: cents(newest.entry), stop: cents(newest.stop),
+          side: newest.side, time: formatMarketTime(newest.time, pane.chart.zone), entry: cents(newest.entry), stop: cents(newest.stop),
           target: newest.target === null ? null : cents(newest.target), reason: newest.reason, exit: cents(newest.exit), outcome: newest.outcome,
-          until: formatMarketTime(newest.until), result_in_risks: cents(newest.result),
+          until: formatMarketTime(newest.until, pane.chart.zone), result_in_risks: cents(newest.result),
         } : null,
       closed_setups: result.summary.closed,
       closed_with_profit: result.summary.won,
@@ -255,9 +258,9 @@ export function createCommands(app: Controls): Record<string, Command> {
         const m = await measure(pane, values);
         return {
           symbol: pane.symbol,
-          from: formatMarketTime(m.firstTime), to: formatMarketTime(m.lastTime), candles: m.bars,
+          from: formatMarketTime(m.firstTime, pane.chart.zone), to: formatMarketTime(m.lastTime, pane.chart.zone), candles: m.bars,
           open: cents(m.open), close: cents(m.close), change: cents(m.change), change_percent: cents(m.changePercent),
-          high: cents(m.high), high_time: formatMarketTime(m.highTime), low: cents(m.low), low_time: formatMarketTime(m.lowTime),
+          high: cents(m.high), high_time: formatMarketTime(m.highTime, pane.chart.zone), low: cents(m.low), low_time: formatMarketTime(m.lowTime, pane.chart.zone),
           range_percent: cents(m.rangePercent), average_volume: Math.round(m.averageVolume),
         };
       },
@@ -273,19 +276,19 @@ export function createCommands(app: Controls): Record<string, Command> {
         });
         const added = [level('High', m.high, m.highTime), level('Low', m.low, m.lowTime)];
         pane.drawings.add(added);
-        return added.map(describeDrawing);
+        return added.map((d) => describeDrawing(d, pane.chart.zone));
       },
     },
     get_levels: {
       description: 'Calculates support and resistance prices and trend lines for the chart, without drawing them.',
       arguments: {},
-      run: async (_, { chartId }) => {
+      run: async (_, { chartId, chart }) => {
         const [levels, lines] = await Promise.all([engine.findLevels(chartId), engine.findTrendLines(chartId)]);
         return {
           levels: present(levels),
           trend_lines: present(lines).map((l) => ({
-            kind: l.kind, from_time: formatMarketTime(l.startTime), from_price: l.startPrice,
-            to_time: formatMarketTime(l.endTime), to_price: l.endPrice, touches: l.touches,
+            kind: l.kind, from_time: formatMarketTime(l.startTime, chart.zone), from_price: l.startPrice,
+            to_time: formatMarketTime(l.endTime, chart.zone), to_price: l.endPrice, touches: l.touches,
           })),
         };
       },
@@ -293,17 +296,17 @@ export function createCommands(app: Controls): Record<string, Command> {
     draw_levels: {
       description: 'Draws the calculated support and resistance prices, in place of those drawn before.',
       arguments: {},
-      run: async (_, { chartId, drawings }) => {
+      run: async (_, { chartId, drawings, chart }) => {
         drawings.showLevels(present(await engine.findLevels(chartId)));
-        return drawings.list().filter((d) => d.kind === 'level' && d.found).map(describeDrawing);
+        return drawings.list().filter((d) => d.kind === 'level' && d.found).map((d) => describeDrawing(d, chart.zone));
       },
     },
     draw_trend_lines: {
       description: 'Draws the calculated trend lines, in place of those drawn before.',
       arguments: {},
-      run: async (_, { chartId, drawings }) => {
+      run: async (_, { chartId, drawings, chart }) => {
         drawings.showTrendLines(present(await engine.findTrendLines(chartId)));
-        return drawings.list().filter((d) => d.kind === 'trend' && d.found).map(describeDrawing);
+        return drawings.list().filter((d) => d.kind === 'trend' && d.found).map((d) => describeDrawing(d, chart.zone));
       },
     },
     draw_level: {
@@ -339,7 +342,7 @@ export function createCommands(app: Controls): Record<string, Command> {
     list_drawings: {
       description: 'Lists the drawings on this stock, with their ids.',
       arguments: {},
-      run: (_, { drawings }) => drawings.list().map(describeDrawing),
+      run: (_, { drawings, chart }) => drawings.list().map((d) => describeDrawing(d, chart.zone)),
     },
     remove_drawing: {
       description: 'Removes one drawing.',
@@ -437,14 +440,14 @@ export function createCommands(app: Controls): Record<string, Command> {
   };
 }
 
-function describeDrawing(d: Drawing) {
+function describeDrawing(d: Drawing, zone: string) {
   const common = { id: d.id, color: d.color ?? 'black' };
   switch (d.kind) {
     case 'level': return { ...common, kind: 'level', price: d.price, note: d.note };
-    case 'text': return { ...common, kind: 'text', text: d.text, time: formatMarketTime(d.at.time), price: d.at.price };
+    case 'text': return { ...common, kind: 'text', text: d.text, time: formatMarketTime(d.at.time, zone), price: d.at.price };
     default: return {
       ...common, kind: d.kind === 'trend' ? 'line' : 'box',
-      from_time: formatMarketTime(d.a.time), from_price: d.a.price, to_time: formatMarketTime(d.b.time), to_price: d.b.price,
+      from_time: formatMarketTime(d.a.time, zone), from_price: d.a.price, to_time: formatMarketTime(d.b.time, zone), to_price: d.b.price,
     };
   }
 }

@@ -2,7 +2,7 @@ import { StockChart } from './chart';
 import { el, setText } from './dom';
 import { DrawingTools, type Palette } from './drawing-tools';
 import { engine } from './engine';
-import { compact, describe, direction, price, signed } from './format';
+import { compact, describe, direction, price, quoted, signed } from './format';
 import type { MethodPalette } from './method-layer';
 import { Methods } from './methods';
 import { CANDLE_NAMES, candlesFor, rangeFor, shownCandles } from './ranges';
@@ -21,6 +21,7 @@ export interface Surroundings {
   methodPalette(): MethodPalette;
   sourceId(): string;
   stockName(symbol: string): string;
+  currency(symbol: string): string;
   quote(symbol: string): Quote | undefined;
   drawings(symbol: string): Drawing[];
   saveDrawings(pane: Pane, drawings: Drawing[]): void;
@@ -161,7 +162,7 @@ export class Pane {
     this.methods.prepare(method);
     this.methods.renderPanel();
     this.drawings.load([]);
-    this.chart.setData({ id: 0, shown_from: null, bars: [], finer: null, sma20: [], sma50: [], vwap: [] }, this.timeframe);
+    this.chart.setData({ id: 0, zone: this.chart.zone, shown_from: null, bars: [], finer: null, sma20: [], sma50: [], vwap: [] }, this.timeframe);
     this.readout.replaceChildren();
     this.showMessage('');
     this.renderTitle();
@@ -316,7 +317,7 @@ export class Pane {
   private renderPrice(): void {
     const quote = this.app.quote(this.target);
     const change = quote ? quote.price - quote.previousClose : 0;
-    setText(this.last, quote ? price.format(quote.price) : '');
+    setText(this.last, quote ? quoted(quote.price, this.app.currency(this.target)) : '');
     setText(this.today, quote ? `${signed((change / quote.previousClose) * 100)}%` : '', direction(change));
     this.today.title = 'Change since the previous close';
   }

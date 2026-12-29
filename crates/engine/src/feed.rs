@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::{Bar, Quote, Stock, Timeframe, Trade};
+use crate::{Bar, Market, Quote, Stock, Timeframe, Trade};
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum FeedError {
@@ -10,6 +10,8 @@ pub enum FeedError {
     NoPrices(String),
     #[error("Alpaca did not accept these keys. Check that they belong to your paper account.")]
     KeysRejected,
+    #[error("{0} did not accept this token.")]
+    KeyRefused(&'static str),
     #[error("Too many requests at once. Wait a minute, then try again.")]
     RateLimited,
     #[error("Could not reach {service}: {reason}")]
@@ -27,6 +29,8 @@ pub struct FeedInfo {
     pub description: &'static str,
     /// The watchlist to begin with, until the user changes it.
     pub starter_symbols: &'static [&'static str],
+    /// Whether European stocks are available too.
+    pub europe: bool,
 }
 
 /// What happened since the last call to [`Feed::poll`].
@@ -39,17 +43,20 @@ pub struct Changes {
 
 /// Where prices come from. A new provider only has to implement this trait.
 ///
-/// `search`, `history` and `quotes` may wait for the network. The others return at once.
+/// `search`, `describe`, `history` and `quotes` may wait for the network. The others return at once.
 pub trait Feed: Send + Sync {
     fn info(&self) -> FeedInfo;
 
-    /// The market's current time in Unix seconds. Simulated markets have their own.
-    fn now(&self) -> i64;
+    /// Where a stock is traded, which decides its trading hours.
+    fn market(&self, symbol: &str) -> Market;
+
+    /// The time in Unix seconds up to which a stock's prices are known. Simulated markets have their own.
+    fn now(&self, symbol: &str) -> i64;
 
     /// The best matches for a symbol or company name, ignoring case. Without a query, well-known stocks.
     fn search(&self, query: &str) -> Result<Vec<Stock>, FeedError>;
 
-    /// Names for the given symbols. Unknown symbols are left out.
+    /// Names for the given symbols. Unknown symbols are left out. May wait for the network.
     fn describe(&self, symbols: &[String]) -> Vec<Stock>;
 
     /// Bars to build a chart from, in ascending time order. They may be finer than `timeframe`.

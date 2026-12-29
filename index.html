@@ -53,7 +53,8 @@
           </form>
         </section>
         <footer>
-          Times are New York time. Prices may be delayed or wrong, so check them with your broker.
+          Times are local to each stock’s exchange. Prices may be delayed or wrong, so check them with your broker.
+          <span id="europe-credit" hidden>European market data by Sparcero.</span>
           <button type="button" id="about">About Stock View</button>
         </footer>
       </aside>
@@ -73,10 +74,25 @@
           <label>Secret <input id="alpaca-secret" type="password" autocomplete="off" /></label>
           <p class="note">Free, no card needed. The keys are kept in your system’s password store and sent only to Alpaca.</p>
         </div>
+        <div id="europe">
+          <h3>European stocks</h3>
+          <div id="europe-connect">
+            <ol>
+              <li>Create a free account at <a href="https://sparcero.com/" target="_blank" rel="noopener">sparcero.com</a>. It only needs your email address.</li>
+              <li>Copy the API token from your dashboard there and enter it here.</li>
+            </ol>
+            <label>Sparcero token <input id="europe-key" type="password" autocomplete="off" /></label>
+            <p class="note">Prices are about 15 minutes late. The token is kept in your system’s password store and sent only to Sparcero.</p>
+          </div>
+          <div class="actions">
+            <button type="button" id="europe-disconnect">Remove European stocks and forget the token</button>
+            <button type="submit" id="europe-submit" class="primary">Add European stocks</button>
+          </div>
+        </div>
         <p class="hint" id="alpaca-error" role="alert"></p>
         <div class="actions">
           <button type="button" id="source-close">Close</button>
-          <button type="button" id="alpaca-disconnect">Disconnect and forget keys</button>
+          <button type="button" id="alpaca-disconnect">Disconnect Alpaca and forget keys</button>
           <button type="submit" id="alpaca-submit" class="primary">Connect</button>
         </div>
       </form>

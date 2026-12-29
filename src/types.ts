@@ -19,6 +19,10 @@ export const isIntraday = (tf: Timeframe): boolean => tf !== '1D';
 export interface StockInfo {
   symbol: string;
   name: string;
+  /** Empty for US stocks, whose exchange does not matter here. */
+  exchange: string;
+  /** An ISO code, or GBX for pence. */
+  currency: string;
 }
 
 export interface Quote {
@@ -33,6 +37,8 @@ export interface Source {
   label: string;
   description: string;
   starterSymbols: string[];
+  /** Whether European stocks are available too. */
+  europe: boolean;
   warning: string | null;
 }
 
@@ -46,6 +52,8 @@ export interface LinePoint {
 export interface ChartData extends Record<OverlayId, LinePoint[]> {
   /** Identifies this opening of the chart, to match it with live updates. */
   id: number;
+  /** The time zone of the exchange, such as Europe/Berlin. */
+  zone: string;
   /** Where the range that was asked for starts. */
   shown_from: number | null;
   bars: Bar[];

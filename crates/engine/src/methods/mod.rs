@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 pub use trades::{Outcome, Setup, Side, Summary};
 
-use crate::{Bar, Chart, LinePoint, Timeframe, session::bar_end};
+use crate::{Bar, Chart, LinePoint, Timeframe};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -275,16 +275,17 @@ impl Method {
     /// Returns nothing if the method does not work on the chart's timeframe.
     pub fn apply(self, chart: &Chart, now: i64) -> Option<MethodResult> {
         let info = self.info();
-        let timeframe = chart.timeframe();
+        let (market, timeframe) = (chart.market(), chart.timeframe());
         if !info.timeframes.contains(&timeframe) {
             return None;
         }
         let bars = chart.bars();
-        let finished = bars.iter().rposition(|b| bar_end(timeframe, b.time) <= now).map_or(0, |i| i + 1);
+        let finished =
+            bars.iter().rposition(|b| market.bar_end(timeframe, b.time) <= now).map_or(0, |i| i + 1);
         let bars: &[Bar] = &bars[..finished];
-        let rules::Plan { lines, parts, entries, leave, leave_at, reason } = rules::plan(self, bars);
+        let rules::Plan { lines, parts, entries, leave, leave_at, reason } = rules::plan(self, market, bars);
         let mut setups =
-            trades::follow(bars, &entries, (timeframe != Timeframe::Day).then_some(now), &*leave);
+            trades::follow(market, bars, &entries, (timeframe != Timeframe::Day).then_some(now), &*leave);
         for setup in &mut setups {
             if let Ok(bar) = bars.binary_search_by_key(&setup.time, |b| b.time) {
                 setup.reason = reason(bar, setup.side);

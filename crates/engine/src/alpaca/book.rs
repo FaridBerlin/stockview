@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 
-use crate::{Bar, Quote, Trade, session::date_of};
+use super::MARKET;
+use crate::{Bar, Quote, Trade};
 
 /// The newest known price of each stock.
 #[derive(Default)]
@@ -25,7 +26,7 @@ impl Book {
     pub fn set_closes(&mut self, symbol: &str, days: &[Bar]) {
         let Some(last) = days.last() else { return };
         let before = days.len().checked_sub(2).map_or(last.open, |i| days[i].close);
-        let day = date_of(last.time);
+        let day = MARKET.date_of(last.time);
         self.entries.insert(
             symbol.to_owned(),
             Entry { day, time: last.time, price: last.close, previous_close: before },
@@ -38,7 +39,7 @@ impl Book {
         if trade.time < entry.time {
             return;
         }
-        let day = date_of(trade.time);
+        let day = MARKET.date_of(trade.time);
         if day > entry.day {
             entry.previous_close = entry.price;
             entry.day = day;

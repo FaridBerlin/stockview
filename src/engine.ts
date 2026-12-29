@@ -7,6 +7,8 @@ import type {
 export const engine = {
   start: () => invoke<Source>('start'),
   connectAlpaca: (keyId: string, secret: string) => invoke<Source>('connect_alpaca', { keyId, secret }),
+  connectEurope: (key: string) => invoke<Source>('connect_europe', { key }),
+  disconnectEurope: () => invoke<Source>('disconnect_europe'),
   disconnectAlpaca: () => invoke<Source>('disconnect_alpaca'),
   search: (query: string) => invoke<StockInfo[]>('search', { query }),
   describe: (symbols: string[]) => invoke<StockInfo[]>('describe', { symbols }),

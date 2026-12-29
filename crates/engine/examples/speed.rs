@@ -4,7 +4,7 @@ use std::{
     hint::black_box,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use stock_view_engine::{Chart, Feed, Method, SampleFeed, Timeframe, Trade};
+use stock_view_engine::{Chart, Feed, Market, Method, SampleFeed, Timeframe, Trade};
 
 fn main() {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock is after 1970").as_secs() as i64;
@@ -15,7 +15,7 @@ fn main() {
     for timeframe in Timeframe::ALL {
         let bars = feed.history("NRDV", timeframe).expect("NRDV exists");
         let started = Instant::now();
-        let mut chart = black_box(Chart::new(timeframe, &bars));
+        let mut chart = black_box(Chart::new(Market::NewYork, timeframe, &bars));
         let build = started.elapsed();
 
         let time = bars.last().expect("history is not empty").time;

@@ -2,7 +2,7 @@
 
 A fast desktop charting app for stocks, and only stocks. It runs on Linux, needs no account, and keeps your data on your computer.
 
-The app starts with sample data: invented companies, with time running ten times faster than in a real market. For real US prices, connect a free Alpaca account as described below.
+The app starts with sample data: invented companies, with time running ten times faster than in a real market. For real prices, connect a free Alpaca account for US stocks, and a free Sparcero account for European ones, as described below.
 
 ## Features
 
@@ -32,6 +32,22 @@ What the free plan includes:
 - One connection at a time, so other apps that use the same live prices get in the way.
 
 Only regular trading hours are shown, 9:30 to 16:00 in New York. On the few days when the market closes early, that is until 13:00.
+
+### European stocks
+
+Alpaca's free plan has US stocks only. European ones come from [Sparcero](https://sparcero.com/), which collects the trades that European exchanges have to publish. A free account needs only an email address.
+
+1. Create a Sparcero account and copy the API token from its dashboard.
+2. In Stock View, connect Alpaca first. Then click **Alpaca** at the top right, enter the Sparcero token and click **Add European stocks**.
+
+The search then finds stocks on Xetra, London, Paris, Amsterdam, Milan, Madrid, Stockholm, Copenhagen, Helsinki, Oslo, Brussels, Lisbon, Dublin and Vienna. Their symbols end with the exchange, as in `SIE.DE`, `EOAN.DE` or `SSE.L`.
+
+- Prices are about 15 minutes late, and charts are updated every minute.
+- The history mostly starts in September or October 2025, so methods that need a 200-day average have little to work with.
+- Prices are not adjusted for stock splits.
+- Charts use the opening hours and local time of each exchange. Short trading days are known for Xetra, London and Euronext only.
+- London quotes most prices in pence, shown as `1,890.00p`. Positions are added up per currency.
+- A search by name lists at most 100 instruments, so for companies with many bonds the shares can be missing. The app knows about 130 large companies itself. For others, search for the ticker.
 
 ## Run it from source
 
@@ -73,7 +89,7 @@ On a large screen, a few 5-minute candles would be stretched into blocks. The ap
 
 A method's entry, stop and target count for the height of the chart only if they are near the candles. An arrow shows where the others are.
 
-Hours count only while the market is open. A trading day has 6.5 of them, so `8h` reaches into the day before, and `4h` does so too shortly after the open. Older prices are to the left: drag the chart, or zoom out with the mouse wheel.
+Hours count only while the market is open. A US trading day has 6.5 of them and most European ones 8.5, so in the US `8h` reaches into the day before, and `4h` does so too shortly after the open. Older prices are to the left: drag the chart, or zoom out with the mouse wheel.
 
 ## Four charts
 
