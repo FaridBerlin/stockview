@@ -239,8 +239,13 @@ fn live_updates_continue_a_chart_without_counting_twice() {
                 chart.apply(trade);
             }
         }
-        price =
-            changes.quotes.iter().filter(|q| q.symbol == "SIE.DE").map(|q| q.price).last().unwrap_or(price);
+        price = changes
+            .quotes
+            .iter()
+            .filter(|q| q.symbol == "SIE.DE")
+            .map(|q| q.price)
+            .next_back()
+            .unwrap_or(price);
         thread::sleep(Duration::from_millis(5));
     }
     let rebuilt =
