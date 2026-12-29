@@ -1,7 +1,7 @@
 import type { StockChart } from './chart';
 import { $, el } from './dom';
 import { engine } from './engine';
-import { direction, price, signed } from './format';
+import { direction, signed } from './format';
 import { CANDLE_NAMES } from './ranges';
 import { MethodLayer, type MethodPalette } from './method-layer';
 import type { MethodInfo, MethodResult, Setup, Timeframe } from './types';
@@ -211,9 +211,9 @@ export class Methods {
     return el('section', {},
       el('h3', { textContent: `${newest ? 'Last setup' : 'Earlier setup'}: ${heading}` }),
       el('dl', {},
-        level('Entry', price.format(setup.entry)),
-        level('Stop', price.format(setup.stop)),
-        level('Target', setup.target === null ? 'By rule' : price.format(setup.target))),
+        level('Entry', this.chart.formatPrice(setup.entry)),
+        level('Stop', this.chart.formatPrice(setup.stop)),
+        level('Target', setup.target === null ? 'By rule' : this.chart.formatPrice(setup.target))),
       el('p', { textContent: `${setup.reason.charAt(0).toUpperCase()}${setup.reason.slice(1)}.` }),
       el('p', { textContent: outcomeText(setup), className: direction(setup.result) }),
       el('div', { className: 'steps' },

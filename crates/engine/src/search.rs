@@ -32,17 +32,24 @@ pub fn quality(query: &str, stock: &Stock) -> Option<u8> {
         Some((ticker, _)) if !stock.exchange.is_empty() => ticker,
         _ => &symbol,
     };
+    // "eon" also finds "E.ON".
+    let plain = name.replace('.', "");
+    // "allianz" means Allianz more than AllianzIM. Two letters are too few to tell a word from its start.
+    let whole = |name: &str| {
+        let rest = name.strip_prefix(query);
+        query.chars().count() > 2 && rest.is_some_and(|r| !r.starts_with(char::is_alphanumeric))
+    };
     if symbol == query || ticker == query {
         Some(0)
-    } else if symbol.starts_with(query) || name.starts_with(query) {
+    } else if whole(&name) || whole(&plain) {
         Some(1)
-    } else if name.split_whitespace().any(|word| word.starts_with(query)) {
+    } else if symbol.starts_with(query) || name.starts_with(query) || plain.starts_with(query) {
         Some(2)
+    } else if name.split_whitespace().any(|word| word.starts_with(query)) {
+        Some(3)
     } else {
-        name.contains(query).then_some(3)
+        name.contains(query).then_some(4)
     }
-    // "eon" also finds "E.ON".
-    .or_else(|| name.replace('.', "").starts_with(query).then_some(1))
 }
 
 #[cfg(test)]
@@ -75,6 +82,13 @@ mod tests {
         assert_eq!(find(" energy "), ["BE"]);
         assert_eq!(find("bank of"), ["BAC"]);
         assert!(find("xyz").is_empty());
+    }
+
+    #[test]
+    fn whole_words_come_before_longer_ones() {
+        let quality = |name| quality("allianz", &Stock::us("X", name));
+        assert!(quality("Allianz SE") < quality("AllianzIM U.S. Equity Buffer ETF"));
+        assert_eq!(quality("Allianz"), quality("Allianz SE"));
     }
 
     #[test]

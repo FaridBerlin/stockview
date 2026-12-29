@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkArguments, commandRunner, describeCommands } from '../src/assistant';
+import { quoted, signed } from '../src/format';
 import { NEW_YORK, formatMarketTime, parseMarketTime } from '../src/market-time';
 
 const log: string[] = [];
@@ -63,5 +64,14 @@ describe('market time', () => {
 
   it('refuses everything else', () => {
     for (const text of ['yesterday', '2026-02-30', '2026-12-23 25:00', '']) expect(() => parseMarketTime(text, NEW_YORK)).toThrow('is not a time');
+  });
+});
+
+describe('prices', () => {
+  it('are written with the decimals the stock needs', () => {
+    expect(quoted(19.325, 'EUR', 3)).toBe('€19.325');
+    expect(quoted(1890, 'GBX', 2)).toBe('1,890.00p');
+    expect(quoted(118.3, 'USD')).toBe('118.30');
+    expect(signed(0.005, 3)).toBe('+0.005');
   });
 });

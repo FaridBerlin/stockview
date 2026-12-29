@@ -29,6 +29,8 @@ export interface Quote {
   symbol: string;
   price: number;
   previousClose: number;
+  /** How many decimals the stock's prices need. */
+  decimals: number;
 }
 
 /** Where prices come from. */
@@ -54,6 +56,8 @@ export interface ChartData extends Record<OverlayId, LinePoint[]> {
   id: number;
   /** The time zone of the exchange, such as Europe/Berlin. */
   zone: string;
+  /** How many decimals the prices need. */
+  decimals: number;
   /** Where the range that was asked for starts. */
   shown_from: number | null;
   bars: Bar[];

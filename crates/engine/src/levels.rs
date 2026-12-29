@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::Bar;
+use crate::{Bar, decimals::round_to};
 
 /// How many of the newest bars are searched.
 pub(crate) const LOOKBACK: usize = 250;
@@ -32,7 +32,8 @@ pub struct Level {
 ///
 /// Turning points that lie close together count as one level. More and more recent turns make a
 /// level stronger. A side without a repeated turn gets the period's lowest low or highest high.
-pub fn find_levels(bars: &[Bar]) -> Vec<Level> {
+/// Prices are rounded to `decimals`.
+pub fn find_levels(bars: &[Bar], decimals: u8) -> Vec<Level> {
     let bars = &bars[bars.len().saturating_sub(LOOKBACK)..];
     let Some(last) = bars.last() else { return Vec::new() };
     let average_range = bars.iter().map(|b| b.high - b.low).sum::<f64>() / bars.len() as f64;
@@ -50,7 +51,7 @@ pub fn find_levels(bars: &[Bar]) -> Vec<Level> {
         let before = levels.len();
         levels.extend(found.iter().take(PER_SIDE).map(|c| Level {
             kind,
-            price: cents(c.price()),
+            price: round_to(c.price(), decimals),
             touches: c.touches,
         }));
         if levels.len() == before {
@@ -59,7 +60,7 @@ pub fn find_levels(bars: &[Bar]) -> Vec<Level> {
                 LevelKind::Resistance => bars.iter().map(|b| b.high).fold(f64::NEG_INFINITY, f64::max),
             };
             if on_this_side(extreme) {
-                levels.push(Level { kind, price: cents(extreme), touches: 1 });
+                levels.push(Level { kind, price: round_to(extreme, decimals), touches: 1 });
             }
         }
     }
@@ -110,7 +111,7 @@ pub struct TrendLine {
 ///
 /// A line joins two turning points and is only used if the price has not broken it since the
 /// first one. More touches are better, then a longer line.
-pub fn find_trend_lines(bars: &[Bar]) -> Vec<TrendLine> {
+pub fn find_trend_lines(bars: &[Bar], decimals: u8) -> Vec<TrendLine> {
     let bars = &bars[bars.len().saturating_sub(LOOKBACK)..];
     let Some(last) = bars.last() else { return Vec::new() };
     let average_range = bars.iter().map(|b| b.high - b.low).sum::<f64>() / bars.len() as f64;
@@ -139,9 +140,9 @@ pub fn find_trend_lines(bars: &[Bar]) -> Vec<TrendLine> {
                     let line = TrendLine {
                         kind,
                         start_time: bars[a.bar].time,
-                        start_price: cents(a.price),
+                        start_price: round_to(a.price, decimals),
                         end_time: last.time,
-                        end_price: cents(at(bars.len() - 1)),
+                        end_price: round_to(at(bars.len() - 1), decimals),
                         touches,
                     };
                     best = Some((touches, length, line));
@@ -186,10 +187,6 @@ pub(crate) fn cluster(mut turns: Vec<Turn>, width: f64) -> Vec<Cluster> {
     clusters
 }
 
-fn cents(price: f64) -> f64 {
-    (price * 100.0).round() / 100.0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,7 +211,7 @@ mod tests {
     fn finds_both_edges_of_a_range() {
         // Swings between 90 and 110 and ends in the middle.
         let wave = (0..=100).map(|i| 100.0 + 10.0 * (f64::from(i) * std::f64::consts::PI / 10.0).sin());
-        let levels = find_levels(&bars(wave));
+        let levels = find_levels(&bars(wave), 2);
         assert_eq!(
             levels,
             [
@@ -226,7 +223,7 @@ mod tests {
 
     #[test]
     fn uses_the_lowest_low_when_nothing_repeats() {
-        let levels = find_levels(&bars((0..40).map(f64::from)));
+        let levels = find_levels(&bars((0..40).map(f64::from)), 2);
         // The price ends at its highest close, so only the last bar's own high is above it.
         assert_eq!(levels[0], Level { kind: LevelKind::Support, price: -0.5, touches: 1 });
         assert_eq!(levels[1], Level { kind: LevelKind::Resistance, price: 39.5, touches: 1 });
@@ -236,7 +233,7 @@ mod tests {
     fn draws_a_channel_around_a_rising_wave() {
         let wave = (0..=100)
             .map(|i| 100.0 + 0.2 * f64::from(i) + 10.0 * (f64::from(i) * std::f64::consts::PI / 10.0).sin());
-        let lines = find_trend_lines(&bars(wave));
+        let lines = find_trend_lines(&bars(wave), 2);
         assert_eq!(
             lines.iter().map(|l| l.kind).collect::<Vec<_>>(),
             [LevelKind::Support, LevelKind::Resistance]
@@ -252,15 +249,15 @@ mod tests {
     #[test]
     fn leaves_out_a_broken_trend_line() {
         let wave = (0..=100).map(|i| 100.0 + 10.0 * (f64::from(i) * std::f64::consts::PI / 10.0).sin());
-        let lines = find_trend_lines(&bars(wave.chain([95.0, 85.0, 70.0])));
+        let lines = find_trend_lines(&bars(wave.chain([95.0, 85.0, 70.0])), 2);
         assert!(lines.iter().all(|l| l.kind == LevelKind::Resistance), "{lines:?}");
-        assert!(find_trend_lines(&[]).is_empty());
+        assert!(find_trend_lines(&[], 2).is_empty());
     }
 
     #[test]
     fn copes_with_very_short_history() {
-        assert!(find_levels(&[]).is_empty());
-        assert_eq!(find_levels(&bars([10.0])).len(), 2);
+        assert!(find_levels(&[], 2).is_empty());
+        assert_eq!(find_levels(&bars([10.0]), 2).len(), 2);
     }
 
     #[test]
@@ -270,7 +267,7 @@ mod tests {
         let prices = steps
             .iter()
             .flat_map(|s| (0..40).map(move |i| s + 3.0 * (f64::from(i) * std::f64::consts::PI / 5.0).sin()));
-        let levels = find_levels(&bars(prices));
+        let levels = find_levels(&bars(prices), 2);
         for kind in [LevelKind::Support, LevelKind::Resistance] {
             let side: Vec<_> = levels.iter().filter(|l| l.kind == kind).collect();
             assert_eq!(side.len(), 2, "{levels:?}");

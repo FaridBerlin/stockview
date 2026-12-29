@@ -87,6 +87,7 @@ impl Series {
             symbol: self.symbol.to_owned(),
             price: self.bars.last().map_or(self.previous_close, |b| b.close),
             previous_close: self.previous_close,
+            decimals: 2,
         }
     }
 

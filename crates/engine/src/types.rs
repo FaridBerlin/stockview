@@ -76,4 +76,6 @@ pub struct Quote {
     pub symbol: String,
     pub price: f64,
     pub previous_close: f64,
+    /// How many decimals the stock's prices need.
+    pub decimals: u8,
 }

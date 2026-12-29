@@ -65,6 +65,8 @@ pub struct ChartReply {
     id: u64,
     /// The time zone of the exchange.
     zone: &'static str,
+    /// How many decimals the prices need.
+    decimals: u8,
     /// Where the range that was asked for starts.
     shown_from: Option<i64>,
     #[serde(flatten)]
@@ -181,6 +183,7 @@ impl Market {
         Ok(ChartReply {
             id,
             zone: market.zone_name(),
+            decimals: chart.decimals(),
             shown_from: range.start(market, timeframe, chart.bars()),
             chart,
             finer: shown,
@@ -366,12 +369,12 @@ pub fn open_chart(
 
 #[tauri::command]
 pub fn find_levels(market: State<'_, Market>, chart: u64) -> Option<Vec<Level>> {
-    market.with_chart(chart, |chart, _| stock_view_engine::find_levels(chart.bars()))
+    market.with_chart(chart, |chart, _| stock_view_engine::find_levels(chart.bars(), chart.decimals()))
 }
 
 #[tauri::command]
 pub fn find_trend_lines(market: State<'_, Market>, chart: u64) -> Option<Vec<TrendLine>> {
-    market.with_chart(chart, |chart, _| stock_view_engine::find_trend_lines(chart.bars()))
+    market.with_chart(chart, |chart, _| stock_view_engine::find_trend_lines(chart.bars(), chart.decimals()))
 }
 
 /// What the price did between two times. Also nothing if there are no bars between them.

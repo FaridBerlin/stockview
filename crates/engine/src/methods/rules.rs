@@ -6,7 +6,7 @@ use super::{
     trades::{Entry, Side},
 };
 use crate::{
-    Bar, LinePoint, Market,
+    Bar, LinePoint, Market, decimals,
     levels::{LOOKBACK, LevelKind, REACH, Turn, cluster, turning_points},
 };
 
@@ -48,7 +48,7 @@ pub fn plan(method: Method, market: Market, bars: &[Bar]) -> Plan {
         Method::Macd => macd(bars),
         Method::Ichimoku => ichimoku(bars),
         Method::Fibonacci => fibonacci(bars),
-        Method::SupportResistance => support_resistance(bars),
+        Method::SupportResistance => support_resistance(bars, decimals(market, bars)),
     }
 }
 
@@ -596,7 +596,7 @@ fn level_line(bars: &[Bar], from: usize, to: usize, value: f64) -> Vec<LinePoint
 /// A price where the stock turned repeatedly, and the bar of the first of these turns.
 type Repeated = (f64, usize);
 
-fn support_resistance(bars: &[Bar]) -> Plan {
+fn support_resistance(bars: &[Bar], decimals: u8) -> Plan {
     let range = math::atr(bars, 14);
     let turns = turning_points(bars);
     let mut found: Vec<(Entry, Repeated)> = Vec::new();
@@ -650,6 +650,7 @@ fn support_resistance(bars: &[Bar]) -> Plan {
         line("Support", Look::Fast, vec![current(support); shown]),
         line("Level of the trade", Look::Guide, traded.collect()),
     ];
+    let digits = usize::from(decimals);
     let reasons = found
         .iter()
         .map(|(e, (level, _))| {
@@ -660,7 +661,7 @@ fn support_resistance(bars: &[Bar]) -> Plan {
                 Side::Short if is(support, *level) => ", now support",
                 _ => "",
             };
-            (e.bar, format!("{kind} at {level:.2} held{now}"))
+            (e.bar, format!("{kind} at {level:.digits$} held{now}"))
         })
         .collect();
     let entries = found.into_iter().map(|(e, _)| e).collect();

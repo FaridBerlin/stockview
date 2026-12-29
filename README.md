@@ -42,7 +42,8 @@ Alpaca's free plan has US stocks only. European ones come from [Sparcero](https:
 
 The search then finds stocks on Xetra, London, Paris, Amsterdam, Milan, Madrid, Stockholm, Copenhagen, Helsinki, Oslo, Brussels, Lisbon, Dublin and Vienna. Their symbols end with the exchange, as in `SIE.DE`, `EOAN.DE` or `SSE.L`.
 
-- Prices are about 15 minutes late, and charts are updated every minute.
+- Prices are about 15 to 20 minutes late, and charts are updated every minute.
+- Swiss companies such as Nestlé are missing, because Sparcero does not have the Swiss exchange.
 - The history mostly starts in September or October 2025, so methods that need a 200-day average have little to work with.
 - Prices are not adjusted for stock splits.
 - Charts use the opening hours and local time of each exchange. Short trading days are known for Xetra, London and Euronext only.
