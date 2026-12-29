@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { besideBox, bodyWidth, distanceToRect, distanceToSegment, firstFree, includeNear, indexToTime, partAt, spread, spreadWithin, timeToIndex } from '../src/geometry';
+import { bestPlace, bodyWidth, distanceToRect, distanceToSegment, includeNear, indexToTime, partAt, placeColumn, spread, spreadWithin, timeToIndex } from '../src/geometry';
 import { totalResult } from '../src/positions';
 import { candlesFor, rangeFor, shownCandles } from '../src/ranges';
 import type { Timeframe } from '../src/types';
@@ -35,12 +35,45 @@ describe('labels', () => {
     expect(spreadWithin([400, 500], 16, 300)).toEqual([274, 290]);
   });
 
-  it('stay inside the chart beside a setup', () => {
-    expect(besideBox(100, 200, 70, 500)).toBe(206);
-    expect(besideBox(300, 480, 70, 500)).toBe(224);
-    // It started before the left edge and reaches the right one, or ended just before the left edge.
-    expect(besideBox(-300, 480, 70, 500)).toBe(6);
-    expect(besideBox(-300, -10, 70, 500)).toBe(6);
+  const chart = { width: 500, height: 300 };
+  const box = (x: number, y: number, width = 10, height = 10) => ({ x, y, width, height });
+
+  const column = (ys: number[], left: number, right: number, candles: ReturnType<typeof box>[] = []) =>
+    placeColumn(ys.map((y) => ({ y, widths: [70, 40] })), 16, { left, right }, candles, chart);
+
+  it('go to the right of a setup when nothing is there', () => {
+    const { side, labels } = column([50, 100], 100, 200);
+    expect(side).toBe('right');
+    expect(labels.map((l) => [l.box.x, l.box.y, l.version])).toEqual([[206, 42, 0], [206, 92, 0]]);
+  });
+
+  it('move aside for candles', () => {
+    const wall = (x: number) => box(x, 0, 10, 300);
+    expect(column([50, 100], 100, 200, [210, 230, 250].map(wall)).side).toBe('left');
+    // At the right edge there is no room.
+    expect(column([50], 300, 480).side).toBe('left');
+    // Candles on the line leave room above it.
+    expect(column([50], 100, 200, [60, 80, 210, 230].map((x) => box(x, 49, 10, 4))).labels[0]!.box.y).toBe(32);
+    // The short version covers fewer candles.
+    expect(column([50], 100, 200, [24, 32, 40, 48, 248, 254, 260, 266].map(wall)).labels[0]).toMatchObject({ version: 1, covered: 0 });
+  });
+
+  it('keep the order of their prices and stay inside the chart', () => {
+    for (const ys of [[-500, -400, 900, 910], [100, 101, 102, 103], [0, 5, 295, 300]]) {
+      const candles = [10, 100, 110, 290].map((y, i) => box(200 + i * 20, y, 10, 12));
+      const { labels } = column(ys, 100, 200, candles);
+      labels.forEach(({ box: at }, i) => {
+        expect(at.y >= 0 && at.y + 16 <= 300).toBe(true);
+        if (i) expect(at.y).toBeGreaterThanOrEqual(labels[i - 1]!.box.y + 16);
+      });
+    }
+  });
+
+  it('do not jump for a small gain', () => {
+    const places = [{ ...box(0, 0), penalty: 0 }, { ...box(50, 0), penalty: 0 }];
+    expect(bestPlace(places, [box(0, 0)], [], 0)).toEqual(expect.objectContaining({ index: 0, covered: 1 }));
+    expect(bestPlace(places, [box(0, 0), box(5, 0)], [], 0)!.index).toBe(1);
+    expect(bestPlace(places, [], places)).toBeUndefined();
   });
 });
 
@@ -106,12 +139,5 @@ describe('candle shape', () => {
 
   it('finds the part of a method that applies at a time', () => {
     expect([5, 10, 15, 30].map((time) => partAt([10, 20, 30], time))).toEqual([0, 0, 0, 2]);
-  });
-
-  it('finds room for a name', () => {
-    const box = (x: number, y: number) => ({ x, y, width: 10, height: 10 });
-    expect(firstFree([box(0, 0), box(5, 12), box(20, 0)], [box(5, 5)])).toEqual(box(20, 0));
-    expect(firstFree([box(0, 0)], [box(10, 0)])).toEqual(box(0, 0));
-    expect(firstFree([box(0, 0)], [box(9, 9)])).toBeUndefined();
   });
 });

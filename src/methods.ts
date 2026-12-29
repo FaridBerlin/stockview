@@ -199,7 +199,8 @@ export class Methods {
           if (!to) return;
           this.chosen = to === setups.at(-1) ? null : to.time;
           this.renderPanel();
-          this.chart.reveal(to.time, to.until);
+          if (to === setup) this.chart.focus(to.time, to.until);
+          else this.chart.reveal(to.time, to.until);
         },
       });
       button.dataset.step = name;
